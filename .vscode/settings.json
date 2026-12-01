@@ -5,18 +5,13 @@
     "**/.hg": true,
     "**/CVS": true,
     "**/.DS_Store": true,
-    "**/Thumbs.db": true,
-    "**/__pycache__": true
-  },
-  "[python]": {
-    "editor.defaultFormatter": "charliermarsh.ruff"
+    "**/Thumbs.db": true
   },
   "[dockerfile]": {
     "editor.quickSuggestions": {
       "strings": true
     }
   },
-  "python.testing.pytestArgs": ["tests"],
-  "python.testing.unittestEnabled": false,
-  "python.testing.pytestEnabled": true
+  "editor.defaultFormatter": "biomejs.biome",
+  "typescript.tsdk": "node_modules/typescript/lib"
 }

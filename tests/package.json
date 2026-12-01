@@ -1,0 +1,25 @@
+{
+  "name": "@bovie/system-tests",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Tests across apps: architecture rules and complete flows through real NATS and PostgreSQL",
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@bovie/collector-business-france": "workspace:*",
+    "@bovie/collector-store": "workspace:*",
+    "@bovie/collector-workday": "workspace:*",
+    "@bovie/discord-intake": "workspace:*",
+    "@bovie/discord-sender": "workspace:*",
+    "@bovie/discord-store": "workspace:*",
+    "@bovie/nats-client": "workspace:*",
+    "@bovie/offer-events": "workspace:*",
+    "@bovie/postgres-common": "workspace:*",
+    "@bovie/test-support": "workspace:*",
+    "@nats-io/jetstream": "3.5.0",
+    "@nats-io/transport-node": "3.5.0"
+  }
+}

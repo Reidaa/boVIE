@@ -70,16 +70,17 @@ We will follow these rules:
 - **Share data instead of calling across.** If two consumers need the same data, for example
   user preferences edited in the webapp and used by the Discord bot, they become one service
   with one database.
-- **One database per service, on one shared MySQL server** (amended 2026-11-13). Each service
-  owns one database: `collector_business_france`, `collector_wttj`, `collector_workday` and
-  `discord`. In production, all databases are on the one Railway `mysql` server, and every
-  service logs in as its `root` user. Each migration command creates its database when it is
-  missing. Reason: an idle MySQL server uses about 470 MB of RAM, so one server per service
+- **One database per service, on one shared PostgreSQL server** (amended 2026-11-13; the
+  server moved from MySQL to PostgreSQL on 2026-12-01). Each service owns one database:
+  `collector_business_france`, `collector_workday` and `discord`. In
+  production, all databases are on the one Railway `postgres` server, and every service logs
+  in as its superuser. Each migration command creates its database when it is missing.
+  Reason: each idle database server costs hundreds of MB of RAM, so one server per service
   costs more than the isolation gives. The data is public job offers and pending Discord
   messages, so shared credentials are an accepted risk. The schemas stay separate, and the
   rule that no service reads another service's database still holds. If a service needs
-  isolation later, the next step is one MySQL user per service with rights on its database
-  only, as local Compose already does. A separate server is the step after that.
+  isolation later, the next step is one PostgreSQL role per service that may connect only to
+  its own database, as local Compose already does. A separate server is the step after that.
 
 Business reasons: a new source or consumer is a new service, so it ships without touching the
 working ones (time to market). The design stays at two to three services per new capability on
@@ -96,13 +97,13 @@ Good:
 
 Bad:
 
-- More deployables to run and pay for: a NATS broker, `nats-setup`, and one MySQL server.
-- In production, all services share the MySQL `root` credentials and one server. A bug or a
+- More deployables to run and pay for: a NATS broker, `nats-setup`, and one PostgreSQL server.
+- In production, all services share the PostgreSQL superuser credentials and one server. A bug or a
   leaked password in one service can reach every database, and one server outage stops every
   service.
 - Consumers are eventually consistent. A new offer reaches Discord and the webapp at different
   times.
-- End-to-end tests need NATS and MySQL. A single app would test with less setup.
+- End-to-end tests need NATS and PostgreSQL. A single app would test with less setup.
 - `OfferEvent` is a shared contract. Every subscriber is coupled to its fields.
 
 The isolation between sources and the freedom to add consumers are worth these costs. Revisit
@@ -111,12 +112,12 @@ the cheaper choice.
 
 ## Compliance
 
-- `tests/test_architecture.py` stops a service from importing another service, and a library
+- `tests/architecture.test.ts` stops a service from importing another service, and a library
   from importing a service.
-- `scripts/check_packages.py` installs each service alone and checks that it contains no other
-  service's code.
-- NATS permissions limit each collector to its own subject (`tests/test_nats_permissions.py`).
-- `tests/test_offer_contract.py` parses frozen `v1` messages from `tests/contracts/` and checks
+- `scripts/check-bundles.ts` runs each service's bundles alone and checks that they contain no
+  other service's code.
+- NATS permissions limit each collector to its own subject (`tests/nats-permissions.test.ts`).
+- `packages/offer-events/test/offer-events.test.ts` parses frozen `v1` messages from its `contracts/` and checks
   that their event IDs do not change. A change that fails it needs a new subject version. The
   test does not check that old consumers read new messages: `OfferEvent` rejects unknown
   top-level fields, so a new field needs its consumers deployed before its producers. Deploy

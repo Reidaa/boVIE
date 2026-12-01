@@ -1,0 +1,115 @@
+/**
+ * Messages already in the OFFERS stream must stay readable under `offers.*.v1`.
+ *
+ * The samples in `contracts/offer_event_v1/` are frozen copies of published messages. Never
+ * regenerate them to make this test pass: a change that breaks them needs a new subject
+ * version (see docs/adr/0001).
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import {
+  createOfferEvent,
+  type OfferEventInput,
+  parseOfferEvent,
+  serializeOfferEvent,
+  truncate,
+} from "../src/index.ts";
+
+const CONTRACTS = join(import.meta.dirname, "contracts", "offer_event_v1");
+const SAMPLES = readdirSync(CONTRACTS)
+  .filter((name) => name.endsWith(".json"))
+  .sort()
+  .map((name) => ({ name: name.replace(/\.json$/, ""), text: readFileSync(join(CONTRACTS, name), "utf8") }));
+
+describe.each(SAMPLES)("contract sample $name", ({ name, text }) => {
+  test("still parses", () => {
+    expect(() => parseOfferEvent(text)).not.toThrow();
+  });
+
+  test("derives its stored event ID", () => {
+    // Consumers drop republished events by ID; a new ID turns a replay into a duplicate.
+    const { event_id: storedId, ...stored } = JSON.parse(text);
+    expect(createOfferEvent(stored).event_id).toBe(storedId);
+  });
+});
+
+test("samples cover every event type", () => {
+  expect(new Set(SAMPLES.map(({ text }) => JSON.parse(text).type))).toEqual(
+    new Set(["discovered", "updated", "closed"]),
+  );
+});
+
+function event(offerId = "ABC", changes: Partial<OfferEventInput> = {}) {
+  return createOfferEvent({
+    type: "discovered",
+    source: "business_france",
+    source_offer_id: offerId,
+    observed_at: new Date(),
+    offer: {
+      title: "Engineer",
+      organization: "Example",
+      country: "France",
+      city: "Paris",
+      url: "https://example.com/jobs/abc",
+    },
+    ...changes,
+  });
+}
+
+test("event IDs are stable across republishing", () => {
+  const first = event();
+  expect(event().event_id).toBe(first.event_id);
+  expect(event("ABC", { observed_at: new Date("2026-01-01T00:00:00Z") }).event_id).toBe(first.event_id);
+  expect(event("other").event_id).not.toBe(first.event_id);
+  expect(event("ABC", { type: "closed" }).event_id).not.toBe(first.event_id);
+  expect(event("ABC", { source: "workday" }).event_id).not.toBe(first.event_id);
+});
+
+test("update event IDs follow offer content", () => {
+  const update = event("ABC", { type: "updated" });
+  expect(event("ABC", { type: "updated" }).event_id).toBe(update.event_id);
+  const changed = { ...update.offer, title: "Lead" };
+  expect(event("ABC", { type: "updated", offer: changed }).event_id).not.toBe(update.event_id);
+});
+
+test("only sources with a collector are accepted", () => {
+  // @ts-expect-error: "wttj" is not a source.
+  expect(() => event("ABC", { source: "wttj" })).toThrow();
+});
+
+test("unknown top-level fields are rejected", () => {
+  const { text } = SAMPLES[0] as { text: string };
+  expect(() => parseOfferEvent(JSON.stringify({ ...JSON.parse(text), extra: 1 }))).toThrow();
+});
+
+test("a source identity with surrounding whitespace is rejected", () => {
+  expect(() => event(" ABC")).toThrow(/whitespace/);
+});
+
+test("naive timestamps are rejected", () => {
+  const { text } = SAMPLES[0] as { text: string };
+  expect(() => parseOfferEvent(JSON.stringify({ ...JSON.parse(text), observed_at: "2026-10-18T22:16:00" }))).toThrow();
+});
+
+test("text limits count characters (code points)", () => {
+  expect(event("ABC", { offer: { ...event().offer, title: "😀".repeat(256) } }).offer.title).toHaveLength(512);
+  expect(() => event("ABC", { offer: { ...event().offer, title: "😀".repeat(257) } })).toThrow();
+});
+
+test("URLs are stored in normal form", () => {
+  expect(event("ABC", { offer: { ...event().offer, url: "https://Example.com" } }).offer.url).toBe(
+    "https://example.com/",
+  );
+});
+
+test("truncation counts characters like the limits", () => {
+  expect(truncate("abcdef", 4)).toBe("abcd");
+  expect(truncate("abc", 4)).toBe("abc");
+  expect(truncate("ab😀cd", 3)).toBe("ab😀");
+});
+
+test("serialization round-trips", () => {
+  const original = event();
+  expect(parseOfferEvent(serializeOfferEvent(original))).toEqual(original);
+});

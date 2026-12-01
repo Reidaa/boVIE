@@ -1,0 +1,30 @@
+{
+  "name": "@bovie/discord-intake",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Read offers from NATS and queue a Discord message for each new one",
+  "type": "module",
+  "bin": {
+    "discord-intake": "./src/main.ts"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "build": "bun build src/main.ts --target=node --outfile dist/discord-intake.mjs --metafile=dist/meta/discord-intake.json && bun build node_modules/@bovie/discord-store/src/migrate-cli.ts --target=node --outfile dist/discord-store-migrate.mjs --metafile=dist/meta/discord-store-migrate.json",
+    "check": "tsc -p .",
+    "test": "vitest run",
+    "verify:packages": "node ../../scripts/check-bundles.ts"
+  },
+  "dependencies": {
+    "@bovie/cli-common": "workspace:*",
+    "@bovie/discord-store": "workspace:*",
+    "@bovie/postgres-common": "workspace:*",
+    "@bovie/nats-client": "workspace:*",
+    "@bovie/offer-events": "workspace:*",
+    "@nats-io/jetstream": "3.5.0",
+    "@nats-io/transport-node": "3.5.0",
+    "commander": "15.1.0"
+  },
+  "devDependencies": {
+    "@bovie/test-support": "workspace:*"
+  }
+}

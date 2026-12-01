@@ -1,0 +1,29 @@
+{
+  "name": "@bovie/collector-store",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Collector database schema, page recording, collector-store-migrate",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./migrations": "./src/migrations.ts"
+  },
+  "scripts": {
+    "migrate": "bun src/migrate-cli.ts",
+    "check": "tsc -p .",
+    "test": "bun --bun vitest run"
+  },
+  "dependencies": {
+    "@bovie/cli-common": "workspace:*",
+    "@bovie/postgres-common": "workspace:*",
+    "@bovie/offer-events": "workspace:*",
+    "commander": "15.1.0"
+  },
+  "bin": {
+    "collector-store-migrate": "./src/migrate-cli.ts"
+  },
+  "devDependencies": {
+    "@bovie/test-support": "workspace:*",
+    "@bovie/discord-store": "workspace:*"
+  }
+}

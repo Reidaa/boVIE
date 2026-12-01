@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "minItems": 1,
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "maxLength": 2083,
+        "pattern": "^https:\\/\\/[A-Za-z0-9-]+\\.[A-Za-z0-9-]+\\.myworkdayjobs\\.com\\/+[^/?#]",
+        "description": "The public career site, https://<tenant>.<wdN>.myworkdayjobs.com/<site>. A locale may precede the site.",
+        "examples": ["https://thales.wd3.myworkdayjobs.com/Careers"]
+      },
+      "company": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The company name shown in Discord."
+      },
+      "searchText": {
+        "default": "",
+        "description": "Sent unchanged in the job list request. Empty matches every job.",
+        "type": "string"
+      },
+      "appliedFacets": {
+        "default": {},
+        "description": "Sent unchanged in the job list request: facet parameter to value IDs, read from the `facets` of a job list response. Empty matches every job.",
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "required": ["url", "company"],
+    "additionalProperties": false
+  },
+  "title": "Workday boards",
+  "description": "The career sites that collector-workday scans (WORKDAY_BOARDS)."
+}

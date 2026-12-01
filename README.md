@@ -2,42 +2,44 @@
 
 BoVIE collects job offers across multiple sources and delivers new ones to Discord.
 The project started as a VIE/VIA bot, which is where the name comes from, but it now
-tracks general job offers of any contract type. Its collectors cover Welcome to the
-Jungle, company career sites on Workday, and Business France VIE/VIA listings.
+tracks general job offers of any contract type. Its collectors cover company career sites
+on Workday and Business France VIE/VIA listings.
 
-Python 3.15+, SQLAlchemy 2, MySQL 8.4, and NATS JetStream are required.
+Node.js 26, Bun 1.4, pnpm, PostgreSQL 19, and NATS JetStream are required.
 
-This repository is a [Turborepo](https://turborepo.dev) monorepo. Python code is a
-[uv workspace](https://docs.astral.sh/uv/concepts/projects/workspaces/) that Turborepo
-reads natively (experimental `experimentalPythonWorkspaces`). pnpm installs Turborepo and
-the Railway IaC SDK.
+This repository is a [Turborepo](https://turborepo.dev) monorepo and a
+[pnpm workspace](https://pnpm.io/workspaces) of TypeScript packages. Each process runs on the
+runtime that suits it: [Bun](https://bun.sh) runs the short-lived workers (the collectors and
+`collector-store-migrate`), and Node.js runs the long-lived Discord services and
+`discord-store-migrate`. The collector commands refuse to start on another runtime, and the
+collectors' tests run on Bun too: Workday rejects Node's HTTP client with 429 responses. Both run the TypeScript sources without a compile step; `build`
+bundles each command into one file for its Docker image.
 
 | Directory | Contents | Toolchain |
 | --- | --- | --- |
-| `apps/` | Deployable services, one package and Docker target each | uv |
-| `packages/` | Shared Python libraries | uv |
+| `apps/` | Deployable services, one package and Docker target each | Bun (collectors), Node.js (Discord) |
+| `packages/` | Shared TypeScript libraries | Bun and Node.js |
 | `deploy/` | Broker and database configuration used by Compose and Railway | — |
 | `.railway/` | Railway infrastructure as code (`railway.ts`) | pnpm |
-| `tests/` | Cross-package Python test suite | pytest |
+| `tests/` | System tests across apps: architecture rules and complete NATS flows | Vitest |
+| `scripts/` | `check-bundles.ts`, the isolated bundle check | Node.js |
 
 Each deployable service has its own package, dependencies, command, and Docker target.
 An app's directory, command, Docker target, Compose and Railway service, and NATS
 account share one name. Its database uses the same name with underscores.
-The root contains development tools and one lockfile per toolchain (`uv.lock`,
-`pnpm-lock.yaml`). Services do not import other services. Tests enforce declared
-imports and install each service independently.
+The root contains development tools and the one lockfile, `pnpm-lock.yaml`. Services do not
+import other services. Tests enforce declared imports and run each service's bundle alone.
 
 | App in `apps/` | Responsibility | Database | NATS access |
 | --- | --- | --- | --- |
 | `collector-business-france` | Collect Business France VIE/VIA offers and publish the new ones | `collector_business_france` | Publish `offers.business_france.v1`; create `OFFERS` if missing |
-| `collector-wttj` | Collect Welcome to the Jungle jobs and publish the new ones | `collector_wttj` | Publish `offers.wttj.v1`; create `OFFERS` if missing |
 | `collector-workday` | Collect jobs from the configured Workday career sites and publish the new ones | `collector_workday` | Publish `offers.workday.v1`; create `OFFERS` if missing |
 | `discord-intake` | Read offers from NATS and queue a Discord message for each new one | `discord` | Consume `OFFERS/discord-intake`; create it if missing |
 | `discord-sender` | Post queued messages to the Discord webhook | `discord` | None |
 
 Collectors run on schedules and publish new offers to NATS themselves. Each collector
 receives only its own broker credentials. With Compose, it also receives only its own database
-credentials. On Railway, all apps log in to MySQL as `root`; [ADR 0001](docs/adr/0001-service-based-services-with-one-offer-stream.md) explains why. `discord-intake` and
+credentials. On Railway, all apps log in to PostgreSQL as its superuser; [ADR 0001](docs/adr/0001-service-based-services-with-one-offer-stream.md) explains why. `discord-intake` and
 `discord-sender` run continuously.
 
 A new broker needs no setup step. The first collector run creates the `OFFERS` stream.
@@ -51,8 +53,9 @@ or delete the stream.
 | `collector-store` | Collector database schema, page recording, `collector-store-migrate` |
 | `discord-store` | Discord database schema (inbox and queued messages), `discord-store-migrate` |
 | `nats-client` | NATS connection, stream and consumer names, stream settings and creation, the collectors' publisher |
-| `mysql-common` | MySQL engine, UTC timestamps, queue leases, migration runner |
-| `cli-common` | `.env` loading and log setup for app entrypoints |
+| `postgres-common` | PostgreSQL pools, queue leases, migration runner |
+| `cli-common` | `.env` loading, Click-style environment options, JSON logs, clean stops on SIGTERM |
+| `test-support` | Test fixtures: disposable PostgreSQL databases and sample events |
 
 Libraries never depend on an app. Each collector owns its offers and scan
 checkpoints in its own database; the offers table records what it has already
@@ -67,38 +70,36 @@ has its pages, filters and build layers.
 
 ## Local setup
 
-Install Python 3.15+, uv, Node.js, and pnpm (`mise install` provides all of them).
+Install Node.js, Bun, and pnpm (`mise install` provides all of them).
 
 ```sh
-uv sync --all-packages
 pnpm install
 cp .env.example .env
-docker compose up -d --wait mysql nats
+docker compose up -d --wait postgres nats
 docker compose --profile workers build
 docker compose --profile workers run --rm migrate-collector-business-france
-docker compose --profile workers run --rm migrate-collector-wttj
 docker compose --profile workers run --rm migrate-collector-workday
 docker compose --profile workers run --rm migrate-discord
 ```
 
-Compose provisions four databases with separate unprivileged accounts, persistent
-MySQL/NATS volumes, and readiness checks. Its credentials are development examples;
-ports bind to localhost. The initialization SQL runs only on a fresh MySQL volume.
-Provision separate secrets and TLS for a production deployment. Do not reuse the
-local credentials there. PyMySQL's `rsa` extra supports MySQL's default
-`caching_sha2_password` authentication.
+Compose provisions four databases, each owned by its own role that alone may connect to it,
+persistent PostgreSQL/NATS volumes, and readiness checks. Its credentials are development
+examples; ports bind to localhost. The initialization SQL runs only on a fresh PostgreSQL
+volume. Provision separate secrets and TLS for a production deployment. Do not reuse the
+local credentials there.
 
-Schema changes are explicit Alembic migrations. Imports and collector startup do
-not connect or create tables. To migrate an externally hosted database:
+Schema changes are explicit migrations, listed in each store's `src/migrations.ts`. The
+`schema_migrations` table records the applied ones. Imports and collector startup do not
+connect or create tables. To migrate an externally hosted database:
 
 ```sh
-DATABASE_URL='mysql+pymysql://user:password@host/collector_db' uv run --package bovie-collector-store collector-store-migrate
-DATABASE_URL='mysql+pymysql://user:password@host/discord' uv run --package bovie-discord-store discord-store-migrate
+DATABASE_URL='postgres://user:password@host/collector_db' pnpm --filter @bovie/collector-store migrate
+DATABASE_URL='postgres://user:password@host/discord' pnpm --filter @bovie/discord-store migrate
 ```
 
 Run `collector-store-migrate` separately for each collector database. Each database has its own
-Alembic version history. The migration creates the database when it is missing; the
-database user then needs the right to create it. Migrations are included in the wheel. Percent-encode
+migration history. The migration creates the database when it is missing; the
+database user then needs the right to create it. Each image bundles its migration command. Percent-encode
 reserved characters in URL passwords. Environment variables override `.env`.
 
 ## Collect offers
@@ -107,9 +108,7 @@ The default `.env` selects the Business France database and broker account.
 Collectors need a running NATS broker. The first run creates the `OFFERS` stream:
 
 ```sh
-uv run --package bovie-collector-business-france collector-business-france --limit 25 --country canada --specialization 'information systems'
-DATABASE_URL='mysql+pymysql://collector_wttj:local-collector-wttj-only@127.0.0.1/collector_wttj' NATS_USER=collector-wttj NATS_PASSWORD=local-nats-collector-wttj \
-  uv run --package bovie-collector-wttj collector-wttj --query engineer --limit 50 --max-pages 5 --country CA
+pnpm --filter @bovie/collector-business-france start --limit 25 --country canada --specialization 'information systems'
 ```
 
 Business France accepts `--geozone`/`-g`, `--country`/`-c`,
@@ -120,24 +119,8 @@ The collector reads the public API key from the Business France offers page.
 Set `BUSINESS_FRANCE_API_KEY` to use another key first. After a 401 response,
 the collector reads the key from the page and retries once.
 
-WTTJ accepts `WTTJ_QUERY`, `WTTJ_CONTRACTS`, `WTTJ_LIMIT`, and `WTTJ_MAX_PAGES`.
-An empty query includes all titles. An empty contract filter accepts all contract types,
-including types that WTTJ adds later. Only published jobs produce events.
-Use repeated `--contract` options to select contract types. `WTTJ_CONTRACTS` accepts
-space-separated values. `--country` accepts repeated ISO country codes.
-
-```sh
-DATABASE_URL='mysql+pymysql://collector_wttj:local-collector-wttj-only@127.0.0.1/collector_wttj' NATS_USER=collector-wttj NATS_PASSWORD=local-nats-collector-wttj \
-  uv run --package bovie-collector-wttj collector-wttj --contract full_time --contract internship --country CA
-```
-
-The collector searches the public v3 API, follows its pages, and fetches job details.
-`--limit` counts inspected search results, including results excluded by filters.
-WTTJ public search is not a complete feed of every job. Query and page limits still
-bound each run, even without contract restrictions. See the [request contract](docs/wttj-api.md).
-
 Workday reads its boards from `WORKDAY_BOARDS`, a JSON list. The variable is required:
-the collector exits before it connects to MySQL or NATS when it is missing or empty.
+the collector exits before it connects to PostgreSQL or NATS when it is missing or empty.
 In production, it is set on the Railway `collector-workday` service. Each board has its
 public career site URL and company name. `searchText` and
 `appliedFacets` are optional and go unchanged into Workday's job list request.
@@ -146,13 +129,16 @@ inspected per board and run. The collector waits one second before each request.
 A failed board does not stop the others, but it fails the run.
 
 ```sh
-DATABASE_URL='mysql+pymysql://collector_workday:local-collector-workday-only@127.0.0.1/collector_workday' NATS_USER=collector-workday NATS_PASSWORD=local-nats-collector-workday \
-  uv run --package bovie-collector-workday collector-workday \
+DATABASE_URL='postgres://collector_workday:local-collector-workday-only@127.0.0.1/collector_workday' NATS_USER=collector-workday NATS_PASSWORD=local-nats-collector-workday \
+  pnpm --filter @bovie/collector-workday start \
   --boards '[{"url": "https://example.wd1.myworkdayjobs.com/Careers", "company": "Example", "searchText": "data"}]'
 ```
 
 Read facet ids from the `facets` of a job list response. See the
 [request contract](docs/workday-api.md).
+[`apps/collector-workday/boards.schema.json`](apps/collector-workday/boards.schema.json) is the
+JSON Schema of `WORKDAY_BOARDS`, generated from the collector's own validation
+(`pnpm --filter @bovie/collector-workday schema`); a test keeps the two in step.
 
 The collectors are one-shot commands. Schedule them independently with cron or
 your deployment scheduler. Support is limited to **one active collector per
@@ -182,7 +168,6 @@ This starts posting to the configured real webhook. Collectors remain separate:
 
 ```sh
 docker compose --profile workers run --rm collector-business-france
-docker compose --profile workers run --rm collector-wttj
 docker compose --profile workers run --rm collector-workday
 ```
 
@@ -191,14 +176,15 @@ for their own broker account. For the background processes, set
 `DATABASE_URL` and the broker variables for the relevant owner, then use:
 
 ```sh
-uv run --package bovie-discord-intake discord-intake
-uv run --package bovie-discord-sender discord-sender
+pnpm --filter @bovie/discord-intake start
+pnpm --filter @bovie/discord-sender start
 ```
 
 `discord-sender` only needs `discord` database credentials and `DISCORD_WEBHOOK_URL`.
 `--once` drains currently eligible work and exits; future retries still need another
-invocation. Without it, these commands poll continuously. With `--once`, `discord-intake`
-exits when the stream does not exist yet.
+invocation. Without it, these commands poll continuously. On SIGTERM or SIGINT, they finish
+the current message or delivery, close their connections and exit. With `--once`,
+`discord-intake` exits when the stream does not exist yet.
 
 Services only create missing NATS objects. To change the stream's limits, an operator
 uses the `nats-setup` administrator account, for example with the `nats` CLI in the
@@ -230,7 +216,7 @@ Then change `STREAM_CONFIG` in `packages/nats-client` to match, so new brokers g
   message's stream sequence and delivery count.
 - A collector run fails when its scan has returned no results for 12 hours, or
   never has. A broken source usually returns an empty list instead of an error.
-- `tests/contracts/offer_event_v1/` holds frozen published events. Every schema
+- `packages/offer-events/test/contracts/offer_event_v1/` holds frozen published events. Every schema
   change must still parse them and derive the same event IDs; a change that cannot
   needs a new subject version. The test only checks that new code reads old
   events. `OfferEvent` rejects unknown top-level fields, so a new field also needs
@@ -243,7 +229,7 @@ Then change `STREAM_CONFIG` in `packages/nats-client` to match, so new brokers g
   15 seconds per network operation; NATS publish/ack waits are 10 seconds.
   A worker crash leaves pending work recoverable after its lease expires.
 - Discord delivery is **at least once**. A crash after Discord accepts a message
-  but before MySQL records success can cause a duplicate. Exactly-once external
+  but before PostgreSQL records success can cause a duplicate. Exactly-once external
   delivery is not guaranteed.
 - The local `OFFERS` stream uses file storage and limits retention. Messages stay
   after consumers acknowledge them, so more consumers can be added and a new
@@ -261,44 +247,45 @@ retention before deleting history. Back up all databases and the broker volume.
 
 ## Deployment and validation
 
-Railway production has one Railway MySQL server with a database per app, the focused services, private
+Railway production has one Railway PostgreSQL server with a database per app, the focused services, private
 connections, NATS storage, and collector schedules. `.railway/railway.ts` defines them as
 Railway Infrastructure as Code. Railway deploys `main`. Railway creates a temporary copy for each pull request; copies do not post to Discord.
 Use the [Railway deployment guide](docs/railway.md) for the initial deployment and updates.
 
 Each service has a Dockerfile in its `apps/` directory. Docker builds use the repository
-root as context, for example `docker build -f apps/collector-wttj/Dockerfile -t bovie-collector-wttj .`.
-Each final image contains only that service and its installed dependencies.
+root as context, for example `docker build -f apps/collector-workday/Dockerfile -t bovie-collector-workday .`.
+Each final image holds the service's runtime (Bun or Node.js) and two bundled files: the
+service and its migration command.
 
 ```sh
 pnpm exec turbo run lint format:check check test verify:packages
 ```
 
-| Task | Python (`bovie-python` root and members) |
+| Task | What it runs |
 | --- | --- |
-| `lint` | Ruff check |
-| `format`, `format:check` | Ruff format |
-| `check` | ty |
-| `test` | pytest over `tests/` |
-| `build` | `uv build` into each member's `dist/` |
-| `verify:packages` | Installs each app's wheel alone with `scripts/check_packages.py` |
+| `lint` | Biome lint over the repository |
+| `format`, `format:check` | Biome format over the repository |
+| `check` | TypeScript (`tsc`) in each package |
+| `test` | Vitest in each package and in `tests/`; on Bun for the collectors and `collector-store` |
+| `build` | `bun build` bundles each app command into its `dist/` |
+| `verify:packages` | `scripts/check-bundles.ts` runs each bundle alone and checks the modules it contains |
 
-Use `--filter`, for example `pnpm exec turbo run build --filter=bovie-collector-wttj`, to run one package
+Use `--filter`, for example `pnpm exec turbo run build --filter=@bovie/collector-workday`, to run one package
 and its dependencies. The `Justfile` recipes call the same tasks.
 
 To include integration tests, point these **test-only** variables at disposable
-servers. The MySQL fixture creates and drops uniquely named test databases/users;
+servers. The PostgreSQL fixture creates and drops uniquely named test databases and roles;
 the NATS test creates and deletes its test stream. Never point them at production.
 
 ```sh
-MYSQL_TEST_ADMIN_URL='mysql+pymysql://root:test-password@127.0.0.1:33077/mysql' \
+POSTGRES_TEST_ADMIN_URL='postgres://postgres:test-password@127.0.0.1:55432/postgres' \
 NATS_TEST_URL='nats://127.0.0.1:42277' pnpm exec turbo run test
 ```
 
 Without these variables, integration tests report skips. CI supplies real
-MySQL 8.4 and NATS JetStream. Source HTTP and Discord are mocked; tests never send
+PostgreSQL 19 and NATS JetStream. Source HTTP and Discord are mocked; tests never send
 real notifications. The suite covers deduplication, rollback, leases, cross-domain
-database grants, lost acknowledgments, and both complete source flows.
+database access, lost acknowledgments, and both complete source flows.
 
 `NATS_AUTH_TEST_URL` enables the additional deployment-permissions test against a
 separate disposable broker running `deploy/nats.conf` with its documented local

@@ -6,35 +6,30 @@
  * push to `main`. Secrets never appear here: `preserve()` keeps the value set in Railway.
  * See docs/railway.md.
  */
-import { defineRailway, github, mysql, preserve, project, service, volume } from "railway/iac";
+import { defineRailway, github, postgres, preserve, project, service, volume } from "railway/iac";
 
 const REGION = "europe-west4-drams3a";
-
-/** Railway's MySQL start command with a 1 GiB InnoDB buffer pool. */
-const MYSQL_START =
-  "docker-entrypoint.sh mysqld --innodb-use-native-aio=0 --disable-log-bin --performance_schema=0 --innodb-buffer-pool-size=1G";
 
 /** Every built service deploys `main` after all GitHub checks of the commit pass. */
 const repo = github("Reidaa/boVIE", { branch: "main", checkSuites: true, rootDirectory: "/" });
 
 /**
- * The one MySQL server of the project. Railway creates and mounts its volume. Each app has its
- * own database on it, and its migration command creates that database when it is missing.
+ * The one PostgreSQL server of the project. Railway creates and mounts its volume. Each app has
+ * its own database on it, and its migration command creates that database when it is missing.
  */
-function mysqlServer() {
-  const server = mysql("mysql", { region: REGION });
-  server.deploy = { ...server.deploy, startCommand: MYSQL_START };
-  return server;
+function postgresServer() {
+  return postgres("postgres", { region: REGION });
 }
 
 /**
- * The URL of database `name` on the `mysql` server, over the private network. All apps log in as
- * `root`: the data is public offers and pending Discord messages, so shared credentials are
- * accepted. See ADR 0001.
+ * The URL of database `name` on the `postgres` server, over the private network. All apps log in
+ * as the server's superuser: the data is public offers and pending Discord messages, so shared
+ * credentials are accepted. See ADR 0001.
  */
 function databaseUrl(name: string) {
   return (
-    "mysql://root:${{mysql.MYSQL_ROOT_PASSWORD}}@${{mysql.RAILWAY_PRIVATE_DOMAIN}}:${{mysql.MYSQLPORT}}/" + name
+    "postgres://${{postgres.PGUSER}}:${{postgres.PGPASSWORD}}@${{postgres.RAILWAY_PRIVATE_DOMAIN}}:${{postgres.PGPORT}}/" +
+    name
   );
 }
 
@@ -44,10 +39,19 @@ function dockerBuild(dockerfilePath: string, watchPatterns: string[]) {
 }
 
 /** An app in `apps/<name>`. Its start command is its own name. */
-function appService(name: string, config: Omit<Parameters<typeof service>[1], "source" | "build" | "start" | "replicas">) {
+function appService(
+  name: string,
+  config: Omit<Parameters<typeof service>[1], "source" | "build" | "start" | "replicas">,
+) {
   return service(name, {
     source: repo,
-    build: dockerBuild(`apps/${name}/Dockerfile`, [`apps/${name}/**`, "packages/**", "pyproject.toml", "uv.lock"]),
+    build: dockerBuild(`apps/${name}/Dockerfile`, [
+      `apps/${name}/**`,
+      "packages/**",
+      "package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+    ]),
     start: name,
     replicas: { [REGION]: 1 },
     ...config,
@@ -65,7 +69,6 @@ export default defineRailway(() => {
     env: {
       NATS_SETUP_PASSWORD: preserve(),
       NATS_COLLECTOR_BUSINESS_FRANCE_PASSWORD: preserve(),
-      NATS_COLLECTOR_WTTJ_PASSWORD: preserve(),
       NATS_COLLECTOR_WORKDAY_PASSWORD: preserve(),
       NATS_DISCORD_INTAKE_PASSWORD: preserve(),
     },
@@ -92,7 +95,7 @@ export default defineRailway(() => {
       env: { DATABASE_URL: databaseUrl(databaseName), ...natsEnv(name, natsPassword), ...env },
     });
 
-  const server = mysqlServer();
+  const server = postgresServer();
 
   const businessFrance = collector(
     "collector-business-france",
@@ -106,16 +109,16 @@ export default defineRailway(() => {
       BUSINESS_FRANCE_API_KEY: preserve(),
     },
   );
-  const wttj = collector("collector-wttj", "collector_wttj", "NATS_COLLECTOR_WTTJ_PASSWORD", "22 */2 * * *", {
-    WTTJ_QUERY: "",
-    WTTJ_CONTRACTS: "",
-    WTTJ_LIMIT: "50",
-    WTTJ_MAX_PAGES: "5",
-  });
   // The board list stays out of the repository. Set WORKDAY_BOARDS in Railway.
-  const workday = collector("collector-workday", "collector_workday", "NATS_COLLECTOR_WORKDAY_PASSWORD", "32 */2 * * *", {
-    WORKDAY_BOARDS: preserve(),
-  });
+  const workday = collector(
+    "collector-workday",
+    "collector_workday",
+    "NATS_COLLECTOR_WORKDAY_PASSWORD",
+    "32 */2 * * *",
+    {
+      WORKDAY_BOARDS: preserve(),
+    },
+  );
 
   const discordIntake = appService("discord-intake", {
     preDeploy: "discord-store-migrate --wait-timeout 180",
@@ -134,15 +137,6 @@ export default defineRailway(() => {
     // types (railway 3.16.0) do not declare it yet.
     // @ts-expect-error
     variables: { managed: true },
-    resources: [
-      server,
-      jetStream,
-      nats,
-      businessFrance,
-      wttj,
-      workday,
-      discordIntake,
-      discordSender,
-    ],
+    resources: [server, jetStream, nats, businessFrance, workday, discordIntake, discordSender],
   });
 });

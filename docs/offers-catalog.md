@@ -15,7 +15,7 @@ user. It owns duplicate removal. The webapp calls it synchronously. Discord deli
 
 - `OfferEvent` v1 has `title`, `organization`, `country`, `city`, `url`, `observed_at` and free-text
   display `fields`. It has no structured contract type or posting date.
-- `country` is not uniform. Business France sends a country name (`CANADA`). WTTJ sends a code (`FR`).
+- `country` is not uniform. Business France sends a country name (`CANADA`). Workday sends a code (`FR`).
 - Collectors publish only `discovered`. The contract already allows `updated` and `closed`.
 - Collectors store `last_seen_at` per offer, so they can detect an offer that left the source.
 
@@ -27,7 +27,7 @@ user. It owns duplicate removal. The webapp calls it synchronously. Discord deli
 | 2 | Accounts, saved searches, alerts | None in the MVP. The webapp is anonymous and read-only. | Discord already gives alerts. With no user data, the catalog stays a separate service from a future bot. |
 | 3 | Same offer on two sources | Merge only on an exact match of normalized company, title, country and city, across different sources. Show one listing with one "Apply on" link per source. Never merge fuzzy matches. | A wrong merge hides a real offer. A missed merge only shows a duplicate. |
 | 4 | `updated` and `closed` | `updated` replaces the stored details. `closed` hides the offer from the list. Its detail page stays and shows "No longer accepting applications". Ignore events older than the stored `observed_at`. | LinkedIn and Indeed keep closed pages so shared links work. Google requires closed offers out of search results. |
-| 5 | Stack, hosting, public API | Catalog: Python, FastAPI, MySQL, two processes (`catalog-intake`, `catalog-api`) like `discord-intake` and `discord-sender`. Webapp: server-rendered Astro on Node, a separate Railway service. Only the webapp is public. The API stays on the private network. | It reuses the existing libraries and patterns. A private API needs no auth, CORS or rate limits. Server-rendered pages work without JavaScript, and a filter is a shareable URL. |
+| 5 | Stack, hosting, public API | Catalog: Python, FastAPI, PostgreSQL, two processes (`catalog-intake`, `catalog-api`) like `discord-intake` and `discord-sender`. Webapp: server-rendered Astro on Node, a separate Railway service. Only the webapp is public. The API stays on the private network. | It reuses the existing libraries and patterns. A private API needs no auth, CORS or rate limits. Server-rendered pages work without JavaScript, and a filter is a shareable URL. |
 
 ## Webapp layout
 
@@ -91,9 +91,9 @@ Each layer works end to end before the next starts.
 `country_raw`, `city`, `url`, `fields` (JSON), `group_key` (indexed), `first_seen_at`,
 `observed_at`, `closed_at`, `search_text` (full-text index).
 
-`country_iso` is an ISO 3166 code. WTTJ already sends one. Business France sends a French name in
+`country_iso` is an ISO 3166 code. Workday already sends one. Business France sends a French name in
 capitals (`ESPAGNE`, `ETATS-UNIS`), and `pycountry` resolves only 80 of its 237 names. The catalog
-maps these names with the Business France country table (`countryId` in `country.py`), moved to a
+maps these names with the Business France country table (`countryId` in `country-data.ts`), moved to a
 shared package. An unknown value keeps `country_raw`, gets no code and logs a warning.
 
 ## Sources

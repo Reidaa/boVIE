@@ -1,0 +1,20 @@
+{
+  "name": "@bovie/postgres-common",
+  "version": "0.5.0",
+  "private": true,
+  "description": "PostgreSQL pools, queue leases, migration runner",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./migrate": "./src/migrate.ts",
+    "./queue": "./src/queue.ts"
+  },
+  "scripts": {
+    "check": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@bovie/cli-common": "workspace:*",
+    "postgres": "4.2.0"
+  }
+}

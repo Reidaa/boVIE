@@ -7,7 +7,7 @@ and variables. Railway deploys a commit only after every GitHub workflow for tha
 
 Railway creates a temporary PR environment for each pull request and deletes it when the
 pull request closes. A PR environment copies production and deploys the pull request branch.
-It gets an empty MySQL server and its own broker. It does not post to Discord: Railway does not copy
+It gets an empty PostgreSQL server and its own broker. It does not post to Discord: Railway does not copy
 the sealed `DISCORD_WEBHOOK_URL`, so `discord-sender` logs a warning and exits.
 
 The deployment uses private networking and creates no public domains or database proxies.
@@ -16,41 +16,40 @@ The deployment uses private networking and creates no public domains or database
 
 | Service | Role | Start command |
 | --- | --- | --- |
-| `mysql` | One MySQL server with the databases of all apps | Railway MySQL |
+| `postgres` | One PostgreSQL server with the databases of all apps | Railway PostgreSQL |
 | `nats` | Persistent JetStream broker | NATS with the repository configuration |
 | `collector-business-france` | Collect and publish at minute 12, every two hours UTC | `collector-business-france` |
-| `collector-wttj` | Collect and publish at minute 22, every two hours UTC | `collector-wttj` |
 | `collector-workday` | Collect and publish at minute 32, every two hours UTC | `collector-workday` |
 | `discord-intake` | Read offers and queue Discord messages | `discord-intake` |
 | `discord-sender` | Post queued messages to Discord | `discord-sender` |
 
 Every application or broker service uses the repository root as its build context and has an explicit Dockerfile path.
-Each application image installs only its workspace package and dependencies.
-Railway creates and mounts the storage of `mysql`.
-`mysql` holds one database per app: `collector_business_france`, `collector_wttj`,
-`collector_workday`, and `discord`. `discord-intake` and `discord-sender` share `discord`.
+Each application image holds only its runtime and its bundled commands.
+Railway creates and mounts the storage of `postgres`.
+`postgres` holds one database per app: `collector_business_france`, `collector_workday`,
+and `discord`. `discord-intake` and `discord-sender` share `discord`.
 NATS stores JetStream data on `nats-jetstream`, mounted at `/data`.
 NATS requires its volume mount before starting.
 All services run in `europe-west4-drams3a`.
 
 `DISCORD_WEBHOOK_URL` is a sealed variable. Keep the value out of this repository.
-Railway provisions the connection variables of `mysql`. Each app builds its `DATABASE_URL`
-from them: user `root`, `MYSQL_ROOT_PASSWORD`, the private domain of `mysql`, and its own database.
-All apps share the `root` credentials. [ADR 0001](adr/0001-service-based-services-with-one-offer-stream.md) explains why.
+Railway provisions the connection variables of `postgres`. Each app builds its `DATABASE_URL`
+from them: `PGUSER`, `PGPASSWORD`, the private domain and `PGPORT` of `postgres`, and its own
+database. All apps share the superuser credentials. [ADR 0001](adr/0001-service-based-services-with-one-offer-stream.md) explains why.
 Each app references only its own NATS password.
-The database library accepts Railway's `mysql://` URL and uses PyMySQL.
+The apps connect with postgres.js.
 NATS passwords start with `bovie_` so NATS reads them as strings.
 Retain an alphabetic prefix when rotating NATS passwords.
-Use only letters and digits when rotating `MYSQL_ROOT_PASSWORD`: each `DATABASE_URL` contains it without encoding.
+Use only letters and digits when rotating `PGPASSWORD`: each `DATABASE_URL` contains it without encoding.
 
-The collectors run `collector-store-migrate --wait-timeout 180` before deployment.
-`discord-intake` runs `discord-store-migrate --wait-timeout 180`.
+The collectors run `collector-store-migrate --wait-timeout 180` (on Bun) before deployment.
+`discord-intake` runs `discord-store-migrate --wait-timeout 180` (on Node.js).
 `collector-workday` requires `WORKDAY_BOARDS`, the JSON list of boards it collects.
 Set it on that service; the repository holds no board list.
 The Business France collector uses `BUSINESS_FRANCE_API_KEY` when it is set in Railway.
 Otherwise it reads the public API key from the official offers page.
 After a 401 response, it reads the page again and retries once.
-These commands wait for the MySQL server, create the app's database when it is missing,
+These commands wait for the PostgreSQL server, create the app's database when it is missing,
 then apply migrations.
 Migration failures stop the deployment and are not retried as connection failures.
 Workers retry while their database or broker is starting.
@@ -81,25 +80,28 @@ Removing a resource or a variable is destructive. A non-interactive `apply` then
 `--confirm-destructive`. Two detached volumes, `postgres-jnxp-volume` and
 `mysql-discord-volume-uvDU`, are not in the file; Railway keeps them.
 
-### Move data off a database server
+### Switch from MySQL to PostgreSQL
 
-`apply` deletes the volume of a database server with the server, and the data is lost. Copy each
-database before you apply. The copy runs inside the private network: the MySQL image has
-`mysqldump` and `mysql`, and `railway ssh` forwards standard input. Stop the apps that write to
-the old server first, then run these commands for each database. `<database>` is the name of
-the app's database on `mysql`.
+The apps use PostgreSQL. Railway production still runs the `mysql` server until the next
+`apply`, which deletes `mysql` with its volume and creates `postgres`. No data moves: the apps
+start with empty databases.
 
-```sh
-railway ssh --service <old server> -- 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --set-gtid-purged=OFF "$MYSQL_DATABASE"' > <database>.sql
-railway ssh --service mysql -- 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "CREATE DATABASE IF NOT EXISTS <database>"'
-railway ssh --service mysql -- 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" <database>' < <database>.sql
-```
+Empty collector databases make the collectors publish every offer they find again, and an
+empty `discord` database queues each of them for Discord. To keep Discord from posting the
+backlog, do the switch in this order:
 
-Compare `SELECT COUNT(*)` of each table on both servers. Then point the apps at `mysql` and apply.
+1. Remove `DISCORD_WEBHOOK_URL` from `discord-sender`. The sender then logs a warning and
+   exits; nothing is posted.
+2. Run `railway config apply`, with `--confirm-destructive` in a non-interactive shell.
+3. Wait until each collector has run once (they run every two hours) and `discord-intake` has
+   queued the offers.
+4. Mark that backlog delivered, once:
 
-The pending apply deletes `mysql-collector-business-france`, `mysql-collector-wttj`,
-and `mysql-discord`. Their data was copied to `mysql` on 2026-11-13, and every app has used
-`mysql` since then. The old servers hold stale copies, so this deletion loses no data.
+   ```sh
+   railway ssh --service postgres -- 'psql -U "$PGUSER" -d discord -c "UPDATE deliveries SET completed_at = now() WHERE completed_at IS NULL"'
+   ```
+
+5. Set `DISCORD_WEBHOOK_URL` again (sealed). From then on, only new offers are posted.
 
 PR environments are a project setting in the dashboard. Railway IaC cannot set them.
 

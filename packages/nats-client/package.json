@@ -1,0 +1,19 @@
+{
+  "name": "@bovie/nats-client",
+  "version": "0.5.0",
+  "private": true,
+  "description": "NATS connection, stream and consumer names, stream creation, the collectors' publisher",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@bovie/offer-events": "workspace:*",
+    "@nats-io/jetstream": "3.5.0",
+    "@nats-io/transport-node": "3.5.0"
+  }
+}

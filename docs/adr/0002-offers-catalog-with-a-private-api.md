@@ -14,7 +14,7 @@ webapp and the catalog are deployed.
 Facts that limit the answers:
 
 - `OfferEvent` v1 has no structured contract type or posting date. `country` is a name from
-  Business France (`CANADA`) and a code from WTTJ (`FR`).
+  Business France (`CANADA`) and a code from Workday (`FR`).
 - Collectors publish only `discovered` today. They store `last_seen_at` for each offer.
 - Job boards merge copies of one job into one listing with several "Apply on" links (Google for
   Jobs). They keep the page of a closed job and remove it from search results (LinkedIn, Indeed).
@@ -67,16 +67,15 @@ Good:
 Bad:
 
 - Three new deployables on Railway (`catalog-intake`, `catalog-api` and the webapp) and one
-  new database (`mysql-catalog`).
-- The repository gets its first Node service. CI must build and test it.
+  new database (`catalog`, on the `postgres` server).
 - Few offers close until collectors publish `closed` (issue #62). The list defaults to offers
   first seen in the last 30 days.
 - A contract filter waits for a structured field in `OfferEvent`.
 
 ## Compliance
 
-- `tests/test_architecture.py` covers the catalog packages like the other services.
-- `tests/test_nats_permissions.py` limits the `catalog-intake` NATS user to its own consumer.
+- `tests/architecture.test.ts` covers the catalog packages like the other services.
+- `tests/nats-permissions.test.ts` limits the `catalog-intake` NATS user to its own consumer.
 - Catalog tests check the duplicate rule: equal offers from two sources form one group, and equal
   offers from one source do not.
 - Railway gives `catalog-api` no public domain. A manual review checks this for each new service.
