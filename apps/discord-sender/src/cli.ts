@@ -5,10 +5,10 @@
  * signal, it finishes the current delivery, then ends the PostgreSQL pool.
  */
 import { configureLogging, loadDotEnv, logger } from "@bovie/cli-common";
+import { stopOnSignals } from "@bovie/cli-common/shutdown";
 import { createPool, loadDatabaseConfig } from "@bovie/postgres-common";
 import { Command } from "commander";
 import { deliverPending } from "./delivery.ts";
-import { stopOnSignals } from "@bovie/cli-common/shutdown";
 
 /** Parse `argv` (as in `process.argv`) and run the service. */
 export async function main(argv: string[]): Promise<void> {

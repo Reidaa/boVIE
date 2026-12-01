@@ -8,8 +8,8 @@ import { createHash } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { logger } from "@bovie/cli-common";
 import { recordPage, requireRecentResults, SourceSilent, seen } from "@bovie/collector-store";
-import type { Pool } from "@bovie/postgres-common";
 import { createOfferEvent, type DisplayField, type OfferEvent, truncate } from "@bovie/offer-events";
+import type { Pool } from "@bovie/postgres-common";
 import { ZodError, z } from "zod";
 import { type Board, boardSchema, detailResponseSchema, type JobDetail, jobId, searchResponseSchema } from "./api.ts";
 

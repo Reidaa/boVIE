@@ -1,7 +1,7 @@
 import { accept, DELIVERIES } from "@bovie/discord-store";
 import { upgrade } from "@bovie/discord-store/migrations";
-import type { Pool } from "@bovie/postgres-common";
 import type { OfferEvent, Source } from "@bovie/offer-events";
+import type { Pool } from "@bovie/postgres-common";
 import { describeWithPostgres, sampleEvent, testDatabases } from "@bovie/test-support";
 import { afterEach, expect, test, vi } from "vitest";
 import { deliverOne, discordPayload, HttpStatusError } from "../src/delivery.ts";

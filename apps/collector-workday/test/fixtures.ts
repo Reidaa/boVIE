@@ -1,6 +1,7 @@
 /** Synthetic Workday boards and responses, shaped like docs/workday-api.md, for the tests. */
-import type { Pool } from "@bovie/postgres-common";
+
 import type { OfferEvent } from "@bovie/offer-events";
+import type { Pool } from "@bovie/postgres-common";
 import { type Board, parseBoard } from "../src/api.ts";
 import { type CollectOptions, collect, type Fetch } from "../src/workday.ts";
 

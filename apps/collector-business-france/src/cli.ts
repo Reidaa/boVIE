@@ -3,9 +3,9 @@
  * the program with `createProgram(stubs)` so that nothing connects.
  */
 import { configureLogging, logger, numberOption, prepareEnvironment } from "@bovie/cli-common";
-import { createPool, type DatabaseConfig, loadDatabaseConfig, type Pool } from "@bovie/postgres-common";
 import { Publisher } from "@bovie/nats-client";
 import type { OfferEvent } from "@bovie/offer-events";
+import { createPool, type DatabaseConfig, loadDatabaseConfig, type Pool } from "@bovie/postgres-common";
 import { Command, Option } from "commander";
 import packageJson from "../package.json" with { type: "json" };
 import { BusinessFranceApi } from "./api.ts";

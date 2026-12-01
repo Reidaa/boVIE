@@ -4,8 +4,9 @@
  * discord-intake calls `accept` for each event. discord-sender works through `DELIVERIES`
  * with the queue functions of `@bovie/postgres-common/queue`.
  */
-import type { Pool } from "@bovie/postgres-common";
+
 import { type OfferEvent, type OfferPayload, toPayload } from "@bovie/offer-events";
+import type { Pool } from "@bovie/postgres-common";
 
 /** The queue table of pending Discord messages. */
 export const DELIVERIES = "deliveries";

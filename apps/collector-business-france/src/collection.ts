@@ -8,8 +8,8 @@
 import { createHash } from "node:crypto";
 import { logger } from "@bovie/cli-common";
 import { recordPage, requireRecentResults, seen } from "@bovie/collector-store";
-import type { Pool } from "@bovie/postgres-common";
 import { createOfferEvent, type OfferEvent, truncate } from "@bovie/offer-events";
+import type { Pool } from "@bovie/postgres-common";
 import { displayFields } from "./display.ts";
 import type { Job } from "./job.ts";
 import type { SearchParameters } from "./search.ts";

@@ -3,8 +3,8 @@
  * Importing this module neither connects nor reads the environment.
  */
 import { configureLogging, logger, numberOption, prepareEnvironment } from "@bovie/cli-common";
-import { createPool, loadDatabaseConfig } from "@bovie/postgres-common";
 import { Publisher } from "@bovie/nats-client";
+import { createPool, loadDatabaseConfig } from "@bovie/postgres-common";
 import { Command, Option } from "commander";
 import { collect, loadBoards } from "./workday.ts";
 

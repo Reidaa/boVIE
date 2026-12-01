@@ -9,8 +9,9 @@
  * Each checkpoint records when its scan last returned results, and `requireRecentResults`
  * fails the run once that is older than MAX_SILENCE_MS.
  */
-import type { Pool } from "@bovie/postgres-common";
+
 import { contentHash, type OfferEvent, toPayload } from "@bovie/offer-events";
+import type { Pool } from "@bovie/postgres-common";
 
 // Collectors run every 2 hours, so this is 6 runs in a row without results.
 export const MAX_SILENCE_MS = 12 * 60 * 60 * 1000;

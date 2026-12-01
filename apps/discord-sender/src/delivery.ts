@@ -5,11 +5,11 @@
  * service stops. Tests call `deliverOne` with a stub `fetch`.
  */
 import { logFailure, logger } from "@bovie/cli-common";
+import { pause } from "@bovie/cli-common/shutdown";
 import { DELIVERIES } from "@bovie/discord-store";
+import { createOfferEvent, type OfferEvent, type OfferEventInput, type Source, truncate } from "@bovie/offer-events";
 import type { Pool } from "@bovie/postgres-common";
 import { claim, finish, retryLater } from "@bovie/postgres-common/queue";
-import { createOfferEvent, type OfferEvent, type OfferEventInput, type Source, truncate } from "@bovie/offer-events";
-import { pause } from "@bovie/cli-common/shutdown";
 
 // The card footer names the source, so readers can tell where an offer came from.
 export const SOURCE_LABELS: Record<Source, string> = {

@@ -1,7 +1,7 @@
 import { DELIVERIES } from "@bovie/discord-store";
 import { upgrade } from "@bovie/discord-store/migrations";
-import type { Pool } from "@bovie/postgres-common";
 import { serializeOfferEvent } from "@bovie/offer-events";
+import type { Pool } from "@bovie/postgres-common";
 import { describeWithPostgres, sampleEvent, testDatabases } from "@bovie/test-support";
 import { expect, test } from "vitest";
 import { handle, type IntakeMessage, receiveMessage, retryDelay } from "../src/intake.ts";

@@ -5,8 +5,8 @@
  * server; wrap them in `describeWithPostgres`. Never point it at an application database.
  */
 import { randomUUID } from "node:crypto";
-import { createPool, type DatabaseConfig, type Pool, parseDatabaseUrl } from "@bovie/postgres-common";
 import { createOfferEvent, type OfferEvent, type OfferEventInput } from "@bovie/offer-events";
+import { createPool, type DatabaseConfig, type Pool, parseDatabaseUrl } from "@bovie/postgres-common";
 import { afterEach, describe } from "vitest";
 
 const ADMIN_URL = process.env.POSTGRES_TEST_ADMIN_URL;

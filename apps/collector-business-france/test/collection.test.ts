@@ -1,7 +1,7 @@
 import { MAX_SILENCE_MS, SourceSilent } from "@bovie/collector-store";
 import { upgrade } from "@bovie/collector-store/migrations";
-import type { Pool } from "@bovie/postgres-common";
 import type { OfferEvent } from "@bovie/offer-events";
+import type { Pool } from "@bovie/postgres-common";
 import { describeWithPostgres, testDatabases } from "@bovie/test-support";
 import { expect, test } from "vitest";
 import { collect, normalize } from "../src/collection.ts";

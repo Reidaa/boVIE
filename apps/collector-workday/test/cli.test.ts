@@ -2,8 +2,8 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createPool } from "@bovie/postgres-common";
 import { Publisher } from "@bovie/nats-client";
+import { createPool } from "@bovie/postgres-common";
 import { CommanderError } from "commander";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createProgram, main } from "../src/cli.ts";

@@ -1,5 +1,5 @@
-import { ZodError } from "zod";
 import { expect, test } from "vitest";
+import { ZodError } from "zod";
 import { configFromParams } from "../src/config.ts";
 
 test("config from params", () => {

@@ -5,11 +5,11 @@
  * signal, it finishes the current message, then closes NATS and ends the PostgreSQL pool.
  */
 import { configureLogging, loadDotEnv } from "@bovie/cli-common";
-import { createPool, loadDatabaseConfig } from "@bovie/postgres-common";
+import { stopOnSignals } from "@bovie/cli-common/shutdown";
 import { connect } from "@bovie/nats-client";
+import { createPool, loadDatabaseConfig } from "@bovie/postgres-common";
 import { Command } from "commander";
 import { consume } from "./intake.ts";
-import { stopOnSignals } from "@bovie/cli-common/shutdown";
 
 /** Parse `argv` (as in `process.argv`) and run the service. */
 export async function main(argv: string[]): Promise<void> {

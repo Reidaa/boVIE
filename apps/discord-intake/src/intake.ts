@@ -8,20 +8,20 @@
  * own consumer and acknowledge its messages, so every call here stays inside those subjects.
  */
 import { logFailure, logger } from "@bovie/cli-common";
+import { pause } from "@bovie/cli-common/shutdown";
 import { accept } from "@bovie/discord-store";
-import type { Pool } from "@bovie/postgres-common";
 import { CONSUMER, manager, STREAM, subject } from "@bovie/nats-client";
 import { parseOfferEvent } from "@bovie/offer-events";
+import type { Pool } from "@bovie/postgres-common";
 import {
   AckPolicy,
   type ConsumerConfig,
   type DeliveryInfo,
-  type JetStreamManager,
   JetStreamApiError,
+  type JetStreamManager,
   jetstream,
 } from "@nats-io/jetstream";
 import { type NatsConnection, nanos } from "@nats-io/transport-node";
-import { pause } from "@bovie/cli-common/shutdown";
 
 // A failing message is retried until it succeeds. JetStream keeps it, so a fix deployed
 // later still delivers it. The delay doubles from 30 s up to this cap.

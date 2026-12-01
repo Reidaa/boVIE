@@ -1,6 +1,7 @@
 /** Collection against a migrated collector database. */
-import type { Pool } from "@bovie/postgres-common";
+
 import { upgrade } from "@bovie/collector-store/migrations";
+import type { Pool } from "@bovie/postgres-common";
 import { describeWithPostgres, testDatabases } from "@bovie/test-support";
 import { expect, test } from "vitest";
 import { CollectionFailed, collect } from "../src/workday.ts";
