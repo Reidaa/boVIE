@@ -10,8 +10,19 @@ import { defineRailway, github, postgres, preserve, project, service, volume } f
 
 const REGION = "europe-west4-drams3a";
 
-/** Every built service deploys `main` after all GitHub checks of the commit pass. */
-const repo = github("Reidaa/boVIE", { branch: "main", checkSuites: true, rootDirectory: "/" });
+/**
+ * The GitHub source of every built service. A deployment starts after all GitHub checks of the
+ * commit pass. Production deploys `main`. A PR environment deploys its pull request branch:
+ * Railway rejects a pinned branch there. `github()` pins `main` when `branch` is missing, so
+ * `branch` is set to `undefined` explicitly.
+ */
+function repo(isProduction: boolean) {
+  return github("Reidaa/boVIE", {
+    branch: isProduction ? "main" : undefined,
+    checkSuites: true,
+    rootDirectory: "/",
+  });
+}
 
 /**
  * The one PostgreSQL server of the project. Railway creates and mounts its volume. Each app has
@@ -38,13 +49,14 @@ function dockerBuild(dockerfilePath: string, watchPatterns: string[]) {
   return { buildEnvironment: "V3", builder: "DOCKERFILE", dockerfilePath, watchPatterns } as const;
 }
 
-/** An app in `apps/<name>`. Its start command is its own name. */
+/** An app in `apps/<name>`, built from `source`. Its start command is its own name. */
 function appService(
+  source: ReturnType<typeof repo>,
   name: string,
   config: Omit<Parameters<typeof service>[1], "source" | "build" | "start" | "replicas">,
 ) {
   return service(name, {
-    source: repo,
+    source,
     build: dockerBuild(`apps/${name}/Dockerfile`, [
       `apps/${name}/**`,
       "packages/**",
@@ -58,10 +70,11 @@ function appService(
   });
 }
 
-export default defineRailway(() => {
+export default defineRailway((ctx) => {
+  const source = repo(ctx.isEnvironment("production"));
   const jetStream = volume("nats-jetstream", { region: REGION, sizeMB: 2048 });
   const nats = service("nats", {
-    source: repo,
+    source,
     build: dockerBuild("deploy/railway/nats/Dockerfile", ["deploy/railway/nats/**", "deploy/nats.conf"]),
     replicas: { [REGION]: 1 },
     deploy: { requiredMountPath: "/data", restartPolicyMaxRetries: 100 },
@@ -89,7 +102,7 @@ export default defineRailway(() => {
     cronSchedule: string,
     env: Record<string, ReturnType<typeof preserve> | string>,
   ) =>
-    appService(name, {
+    appService(source, name, {
       preDeploy: "collector-store-migrate --wait-timeout 180",
       deploy: { cronSchedule, restartPolicyType: "NEVER" },
       env: { DATABASE_URL: databaseUrl(databaseName), ...natsEnv(name, natsPassword), ...env },
@@ -120,14 +133,14 @@ export default defineRailway(() => {
     },
   );
 
-  const discordIntake = appService("discord-intake", {
+  const discordIntake = appService(source, "discord-intake", {
     preDeploy: "discord-store-migrate --wait-timeout 180",
     deploy: { restartPolicyMaxRetries: 100 },
     env: { DATABASE_URL: databaseUrl("discord"), ...natsEnv("discord-intake", "NATS_DISCORD_INTAKE_PASSWORD") },
   });
   // DISCORD_WEBHOOK_URL is sealed, so PR environments do not receive it. The sender has no
   // migration: discord-intake's migration creates the shared `discord` database.
-  const discordSender = appService("discord-sender", {
+  const discordSender = appService(source, "discord-sender", {
     deploy: { restartPolicyMaxRetries: 100 },
     env: { DATABASE_URL: databaseUrl("discord"), DISCORD_WEBHOOK_URL: preserve() },
   });
