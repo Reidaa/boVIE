@@ -8,6 +8,7 @@ import { specializationSchema } from "./specialization.ts";
 const BUSINESS_FRANCE_HOSTS = new Set([
   "businessfrance.fr",
   "mon-vie-via.businessfrance.fr",
+  "api-mon-vie-via.businessfrance.fr",
   "civiweb-api-prd.azurewebsites.net",
 ]);
 

@@ -1,7 +1,7 @@
 /**
  * The Business France specializations. The CLI offers their English names as
  * `--specialization` choices, and offers list theirs in the same shape.
- * Source: GET https://civiweb-api-prd.azurewebsites.net/api/Offers/repository/search/dataset
+ * Source: GET https://api-mon-vie-via.businessfrance.fr/api/Offers/repository/search/dataset
  */
 import { z } from "zod";
 

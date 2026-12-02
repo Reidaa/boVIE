@@ -1,6 +1,6 @@
 /**
  * The Business France countries and their geographic zones, as the API returned them.
- * Source: POST https://civiweb-api-prd.azurewebsites.net/api/Offers/repository/geographic-zones/countries
+ * Source: POST https://api-mon-vie-via.businessfrance.fr/api/Offers/repository/geographic-zones/countries
  * with the body [1, 2, 3, 4, 5, 6, 7, 8].
  */
 

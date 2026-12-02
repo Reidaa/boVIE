@@ -10,6 +10,11 @@ test("job ignores internal application url", () => {
   expect(externalApplicationUrl({ contactURL: "https://mon-vie-via.businessfrance.fr/offres/244342" })).toBeNull();
 });
 
+test("job ignores application url on the offers api host", () => {
+  const url = "https://api-mon-vie-via.businessfrance.fr/api/Offers/details/244342";
+  expect(externalApplicationUrl({ contactURL: url })).toBeNull();
+});
+
 test("job ignores empty application url", () => {
   expect(externalApplicationUrl({ contactURL: "" })).toBeNull();
 });

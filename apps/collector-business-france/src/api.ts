@@ -10,7 +10,7 @@ import { z } from "zod";
 import { type Job, parseJob } from "./job.ts";
 import type { SearchParameters } from "./search.ts";
 
-export const API_URL = "https://civiweb-api-prd.azurewebsites.net/api/Offers";
+export const API_URL = "https://api-mon-vie-via.businessfrance.fr/api/Offers";
 export const PUBLIC_OFFERS_URL = "https://mon-vie-via.businessfrance.fr/offres";
 const TIMEOUT_MS = 10_000;
 

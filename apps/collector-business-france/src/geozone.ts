@@ -1,6 +1,6 @@
 /**
  * The Business France geographic zones. The CLI offers their names as `--geozone` choices.
- * Source: GET https://civiweb-api-prd.azurewebsites.net/api/Offers/repository/geographic-zones
+ * Source: GET https://api-mon-vie-via.businessfrance.fr/api/Offers/repository/geographic-zones
  */
 
 export interface GeographicZone {
