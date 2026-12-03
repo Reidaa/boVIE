@@ -1,7 +1,6 @@
-import { MAX_SILENCE_MS, SourceSilent } from "@bovie/collector-store";
+import { checkpoints, MAX_SILENCE_MS, offers, SourceSilent } from "@bovie/collector-store";
 import { upgrade } from "@bovie/collector-store/migrations";
 import type { OfferEvent } from "@bovie/offer-events";
-import type { Pool } from "@bovie/postgres-common";
 import { describeWithPostgres, testDatabases } from "@bovie/test-support";
 import { expect, test } from "vitest";
 import { collect, normalize } from "../src/collection.ts";
@@ -29,16 +28,11 @@ function job(identity: number): Job {
   };
 }
 
-async function count(pool: Pool, table: string): Promise<number> {
-  const [row] = await pool`SELECT COUNT(*)::int AS n FROM ${pool(table)}`;
-  return row?.n as number;
-}
-
 const createDatabase = testDatabases();
 
 describeWithPostgres("collection", () => {
   test("an interrupted collection replays without skipping", async () => {
-    const { pool } = await createDatabase(upgrade);
+    const { db } = await createDatabase(upgrade);
     const search = (params: { skip: number }) => ({ 0: [1, 2], 2: [3] })[params.skip as 0 | 2];
     const published: OfferEvent[] = [];
     const publish = (event: OfferEvent) => {
@@ -51,18 +45,18 @@ describeWithPostgres("collection", () => {
       return job(identity);
     };
     const params = searchParameters({ limit: 3 });
-    await expect(collect(params, pool, { search, fetchJob: interrupted, publish, pageSize: 2 })).rejects.toThrow(
+    await expect(collect(params, db, { search, fetchJob: interrupted, publish, pageSize: 2 })).rejects.toThrow(
       "upstream failure",
     );
     expect(published.map((event) => event.source_offer_id)).toEqual(["1", "2"]);
-    await collect(params, pool, { search, fetchJob: job, publish, pageSize: 2 });
-    await collect(params, pool, { search, fetchJob: job, publish, pageSize: 2 });
+    await collect(params, db, { search, fetchJob: job, publish, pageSize: 2 });
+    await collect(params, db, { search, fetchJob: job, publish, pageSize: 2 });
     expect(published.map((event) => event.source_offer_id)).toEqual(["1", "2", "3"]);
-    expect(await count(pool, "offers")).toBe(3);
+    expect(await db.$count(offers)).toBe(3);
   });
 
   test("a failed publish leaves the page unrecorded", async () => {
-    const { pool } = await createDatabase(upgrade);
+    const { db } = await createDatabase(upgrade);
     const search = () => [1, 2];
     const published: OfferEvent[] = [];
     const loseSecondAck = (event: OfferEvent) => {
@@ -72,23 +66,23 @@ describeWithPostgres("collection", () => {
       }
     };
     const params = searchParameters({ limit: 2 });
-    await expect(collect(params, pool, { search, fetchJob: job, publish: loseSecondAck })).rejects.toThrow(
+    await expect(collect(params, db, { search, fetchJob: job, publish: loseSecondAck })).rejects.toThrow(
       "Lost publish acknowledgment",
     );
-    expect(await count(pool, "offers")).toBe(0);
-    expect(await count(pool, "checkpoints")).toBe(0);
-    await collect(params, pool, { search, fetchJob: job, publish: (event) => void published.push(event) });
+    expect(await db.$count(offers)).toBe(0);
+    expect(await db.$count(checkpoints)).toBe(0);
+    await collect(params, db, { search, fetchJob: job, publish: (event) => void published.push(event) });
     // The retry republishes both offers under the same event IDs.
     expect(published.slice(2).map((event) => event.event_id)).toEqual(
       published.slice(0, 2).map((event) => event.event_id),
     );
-    expect(await count(pool, "offers")).toBe(2);
+    expect(await db.$count(offers)).toBe(2);
   });
 
   test("an offer removed before its details are read is skipped", async () => {
-    const { pool } = await createDatabase(upgrade);
+    const { db } = await createDatabase(upgrade);
     const published: OfferEvent[] = [];
-    await collect(searchParameters({ limit: 2 }), pool, {
+    await collect(searchParameters({ limit: 2 }), db, {
       search: () => [1, 2],
       fetchJob: (identity) => (identity === 1 ? null : job(identity)),
       publish: (event) => void published.push(event),
@@ -97,22 +91,22 @@ describeWithPostgres("collection", () => {
   });
 
   test("a source without results for too long fails the run", async () => {
-    const { pool } = await createDatabase(upgrade);
+    const { db } = await createDatabase(upgrade);
     const results = [1];
     const options = { search: () => [...results], fetchJob: job, publish: () => {} };
     const params = searchParameters({ limit: 1 });
-    await collect(params, pool, options);
+    await collect(params, db, options);
     results.length = 0;
     // A short gap is normal; the run succeeds.
-    await collect(params, pool, options);
-    await pool`UPDATE checkpoints SET results_seen_at = ${new Date(Date.now() - MAX_SILENCE_MS - 60_000)}`;
-    await expect(collect(params, pool, options)).rejects.toThrow(SourceSilent);
+    await collect(params, db, options);
+    await db.update(checkpoints).set({ resultsSeenAt: new Date(Date.now() - MAX_SILENCE_MS - 60_000) });
+    await expect(collect(params, db, options)).rejects.toThrow(SourceSilent);
   });
 
   test("a first run without results fails", async () => {
-    const { pool } = await createDatabase(upgrade);
+    const { db } = await createDatabase(upgrade);
     await expect(
-      collect(searchParameters({ limit: 1 }), pool, { search: () => [], fetchJob: job, publish: () => {} }),
+      collect(searchParameters({ limit: 1 }), db, { search: () => [], fetchJob: job, publish: () => {} }),
     ).rejects.toThrow(SourceSilent);
   });
 });

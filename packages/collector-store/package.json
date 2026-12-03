@@ -11,19 +11,23 @@
   "scripts": {
     "migrate": "bun src/migrate-cli.ts",
     "check": "tsc -p .",
-    "test": "bun --bun vitest run"
+    "test": "bun --bun vitest run",
+    "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit generate && git diff --exit-code -- src/drizzle && test -z \"$(git ls-files --others --exclude-standard -- src/drizzle)\""
   },
   "dependencies": {
     "@bovie/cli-common": "workspace:*",
-    "@bovie/postgres-common": "workspace:*",
     "@bovie/offer-events": "workspace:*",
-    "commander": "15.1.0"
+    "@bovie/postgres-common": "workspace:*",
+    "commander": "15.1.0",
+    "drizzle-orm": "0.45.4"
   },
   "bin": {
     "collector-store-migrate": "./src/migrate-cli.ts"
   },
   "devDependencies": {
+    "@bovie/discord-store": "workspace:*",
     "@bovie/test-support": "workspace:*",
-    "@bovie/discord-store": "workspace:*"
+    "drizzle-kit": "0.31.11"
   }
 }

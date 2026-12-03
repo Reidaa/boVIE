@@ -6,7 +6,8 @@
  */
 import { randomUUID } from "node:crypto";
 import { createOfferEvent, type OfferEvent, type OfferEventInput } from "@bovie/offer-events";
-import { createPool, type DatabaseConfig, type Pool, parseDatabaseUrl } from "@bovie/postgres-common";
+import { type Database, type DatabaseConfig, openDatabase, parseDatabaseUrl } from "@bovie/postgres-common";
+import { sql } from "drizzle-orm";
 import { afterEach, describe } from "vitest";
 
 const ADMIN_URL = process.env.POSTGRES_TEST_ADMIN_URL;
@@ -23,25 +24,25 @@ export function adminConfig(): DatabaseConfig {
 }
 
 /** Run `work` as the administrator, connected to `database` (by default the admin URL's). */
-export async function withAdmin<T>(work: (sql: Pool) => Promise<T>, database?: string): Promise<T> {
+export async function withAdmin<T>(work: (db: Database) => Promise<T>, database?: string): Promise<T> {
   const config = adminConfig();
-  const sql = createPool({ ...config, database: database ?? config.database }, { max: 1 });
+  const db = openDatabase({ ...config, database: database ?? config.database }, { max: 1 });
   try {
-    return await work(sql);
+    return await work(db);
   } finally {
-    await sql.end();
+    await db.$client.end();
   }
 }
 
 /** Drop `name`, closing any connection that is still open to it. */
 export function dropDatabase(name: string): Promise<unknown> {
-  return withAdmin((sql) => sql`DROP DATABASE IF EXISTS ${sql(name)} WITH (FORCE)`);
+  return withAdmin((db) => db.execute(sql`DROP DATABASE IF EXISTS ${sql.identifier(name)} WITH (FORCE)`));
 }
 
 export interface TestDatabase {
   name: string;
   config: DatabaseConfig;
-  pool: Pool;
+  db: Database;
 }
 
 /**
@@ -53,15 +54,15 @@ export function testDatabases() {
   const created: TestDatabase[] = [];
   afterEach(async () => {
     for (const database of created.splice(0)) {
-      await database.pool.end();
+      await database.db.$client.end();
       await dropDatabase(database.name);
     }
   });
   return async function create(upgrade: (config: DatabaseConfig) => Promise<void>): Promise<TestDatabase> {
     const name = `bovie_test_${randomUUID().replaceAll("-", "")}`;
-    await withAdmin((sql) => sql`CREATE DATABASE ${sql(name)}`);
+    await withAdmin((db) => db.execute(sql`CREATE DATABASE ${sql.identifier(name)}`));
     const config = { ...adminConfig(), database: name };
-    const database = { name, config, pool: createPool(config) };
+    const database = { name, config, db: openDatabase(config) };
     created.push(database);
     await upgrade(config);
     return database;

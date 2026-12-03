@@ -1,19 +1,20 @@
 /**
  * PostgreSQL connection settings and pools. Nothing here connects on import.
  *
- * An entrypoint calls `loadDatabaseConfig()` once, then `createPool(config)`, and ends the pool
- * before it exits. Libraries receive the pool as an argument and query it with postgres.js
- * tagged templates (`pool\`SELECT ...\``) or run a transaction with `pool.begin(...)`.
+ * An entrypoint calls `loadDatabaseConfig()` once, then `openDatabase(config)`, and calls
+ * `db.$client.end()` before it exits. Libraries receive the database as an argument and query
+ * it with Drizzle, using the table objects of their store's `schema.ts`.
  */
 import { inspect } from "node:util";
 import { loadDotEnv, logger } from "@bovie/cli-common";
-import postgres, { type Sql, type TransactionSql } from "postgres";
+import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import postgres, { type Sql } from "postgres";
 
-/** A postgres.js client. It holds a pool of connections and opens them on first use. */
-export type Pool = Sql;
+/** A Drizzle database over a postgres.js pool, which opens connections on first use. */
+export type Database = PostgresJsDatabase & { $client: Sql };
 
-/** The client inside `pool.begin(...)`. It queries like a pool, inside the transaction. */
-export type Transaction = TransactionSql;
+/** The database inside `db.transaction(...)`. It queries like a database, inside the transaction. */
+export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 /** Where and how to connect. Logs and JSON show the password as "***". */
 export interface DatabaseConfig {
@@ -70,11 +71,11 @@ export function loadDatabaseConfig(): DatabaseConfig {
 }
 
 /**
- * A pool for `config` with at most `max` connections. Idle connections close after a minute,
- * before a proxy can drop them silently. Server notices go to the debug log.
+ * A database for `config` with at most `max` connections. Idle connections close after a
+ * minute, before a proxy can drop them silently. Server notices go to the debug log.
  */
-export function createPool(config: DatabaseConfig, { max = 10 }: { max?: number } = {}): Pool {
-  return postgres({
+export function openDatabase(config: DatabaseConfig, { max = 10 }: { max?: number } = {}): Database {
+  const client = postgres({
     host: config.host,
     port: config.port,
     user: config.user,
@@ -85,4 +86,14 @@ export function createPool(config: DatabaseConfig, { max = 10 }: { max?: number 
     idle_timeout: 60,
     onnotice: (notice) => logger.debug("PostgreSQL notice: %s", notice.message),
   });
+  return drizzle({ client });
+}
+
+/**
+ * The PostgreSQL error code (SQLSTATE) of `error`. Drizzle wraps a failed query in
+ * DrizzleQueryError, with the driver's error as its `cause`.
+ */
+export function postgresCode(error: unknown): string | undefined {
+  const { code, cause } = (error ?? {}) as { code?: unknown; cause?: unknown };
+  return typeof code === "string" ? code : cause === undefined ? undefined : postgresCode(cause);
 }

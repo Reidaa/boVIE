@@ -3,8 +3,9 @@
  * Importing this module neither connects nor reads the environment.
  */
 import { configureLogging, logger, numberOption, prepareEnvironment } from "@bovie/cli-common";
+import { startRecording } from "@bovie/collector-store";
 import { Publisher } from "@bovie/nats-client";
-import { createPool, loadDatabaseConfig } from "@bovie/postgres-common";
+import { loadDatabaseConfig, openDatabase } from "@bovie/postgres-common";
 import { Command, Option } from "commander";
 import { collect, loadBoards } from "./workday.ts";
 
@@ -31,18 +32,19 @@ export function createProgram(): Command {
           code: "collector-workday.invalidBoards",
         });
       }
-      const pool = createPool(loadDatabaseConfig());
+      const db = openDatabase(loadDatabaseConfig());
       let failed = false;
       try {
+        const recordingFetch = await startRecording(db, fetch);
         await using publisher = await Publisher.open();
-        await collect(pool, fetch, (event) => publisher.publish(event), boards, { limit });
+        await collect(db, recordingFetch, (event) => publisher.publish(event), boards, { limit });
       } catch (error) {
         logger.error({ err: error }, "Workday collection failed");
         failed = true;
       } finally {
-        await pool.end();
+        await db.$client.end();
       }
-      // After the pool ends: `command.error` exits the process.
+      // After the database closes: `command.error` exits the process.
       if (failed) {
         command.error("Error: Workday collection failed; retry will replay discovery");
       }

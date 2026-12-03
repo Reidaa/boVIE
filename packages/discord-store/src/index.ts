@@ -1,15 +1,16 @@
 /**
  * Discord database: the inbox of received events and the queued messages (`deliveries`).
  *
- * discord-intake calls `accept` for each event. discord-sender works through `DELIVERIES`
+ * discord-intake calls `accept` for each event. discord-sender works through `deliveries`
  * with the queue functions of `@bovie/postgres-common/queue`.
  */
 
 import { type OfferEvent, type OfferPayload, toPayload } from "@bovie/offer-events";
-import type { Pool } from "@bovie/postgres-common";
+import type { Database } from "@bovie/postgres-common";
+import { eq } from "drizzle-orm";
+import { deliveries, inbox } from "./schema.ts";
 
-/** The queue table of pending Discord messages. */
-export const DELIVERIES = "deliveries";
+export { deliveries, inbox } from "./schema.ts";
 
 function identity(payload: Pick<OfferPayload, "source" | "source_offer_id" | "type">): string {
   return JSON.stringify([payload.source, payload.source_offer_id, payload.type]);
@@ -22,27 +23,24 @@ function identity(payload: Pick<OfferPayload, "source" | "source_offer_id" | "ty
  * A republished event keeps its ID but can carry a later observed_at, so duplicates are
  * matched on the offer identity, not on the whole payload.
  */
-export async function accept(pool: Pool, event: OfferEvent): Promise<boolean> {
+export async function accept(db: Database, event: OfferEvent): Promise<boolean> {
   const payload = toPayload(event);
-  return pool.begin(async (sql) => {
-    await sql`
-      INSERT INTO inbox (event_id, payload, received_at) VALUES (${event.event_id}, ${sql.json(payload)}, ${new Date()})
-      ON CONFLICT (event_id) DO NOTHING`;
-    const [saved] = await sql`SELECT payload FROM inbox WHERE event_id = ${event.event_id}`;
-    const stored = saved?.payload as OfferPayload | undefined;
-    if (stored === undefined || identity(stored) !== identity(event)) {
+  return db.transaction(async (tx) => {
+    await tx
+      .insert(inbox)
+      .values({ eventId: event.event_id, payload, receivedAt: new Date() })
+      .onConflictDoNothing({ target: inbox.eventId });
+    const [saved] = await tx.select({ payload: inbox.payload }).from(inbox).where(eq(inbox.eventId, event.event_id));
+    if (saved === undefined || identity(saved.payload) !== identity(event)) {
       throw new Error("Event ID already belongs to a different offer");
     }
     if (event.type !== "discovered") {
       return false;
     }
-    const [existing] = await sql`SELECT 1 FROM deliveries WHERE event_id = ${event.event_id}`;
-    if (existing !== undefined) {
+    if ((await tx.$count(deliveries, eq(deliveries.eventId, event.event_id))) > 0) {
       return false;
     }
-    await sql`
-      INSERT INTO deliveries (event_id, payload, attempts, available_at)
-      VALUES (${event.event_id}, ${sql.json(payload)}, 0, ${new Date()})`;
+    await tx.insert(deliveries).values({ eventId: event.event_id, payload, attempts: 0, availableAt: new Date() });
     return true;
-  }) as Promise<boolean>;
+  });
 }

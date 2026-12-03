@@ -13,6 +13,8 @@ RUN pnpm --filter @bovie/discord-intake run build
 # The final image holds the node runtime and the bundles: discord-intake and discord-store-migrate.
 FROM node:26.12.1-trixie-slim
 COPY --from=build /app/apps/discord-intake/dist/*.mjs /app/
+# discord-store-migrate reads its migrations from the drizzle folder beside it.
+COPY --from=build /app/apps/discord-intake/dist/drizzle /app/drizzle
 RUN ln -s /app/discord-intake.mjs /usr/local/bin/discord-intake \
  && ln -s /app/discord-store-migrate.mjs /usr/local/bin/discord-store-migrate
 USER node

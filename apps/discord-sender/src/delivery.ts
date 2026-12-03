@@ -6,9 +6,9 @@
  */
 import { logFailure, logger } from "@bovie/cli-common";
 import { pause } from "@bovie/cli-common/shutdown";
-import { DELIVERIES } from "@bovie/discord-store";
+import { deliveries } from "@bovie/discord-store";
 import { createOfferEvent, type OfferEvent, type OfferEventInput, type Source, truncate } from "@bovie/offer-events";
-import type { Pool } from "@bovie/postgres-common";
+import type { Database } from "@bovie/postgres-common";
 import { claim, finish, retryLater } from "@bovie/postgres-common/queue";
 
 // The card footer names the source, so readers can tell where an offer came from.
@@ -96,12 +96,12 @@ export interface DeliverOptions {
  * is pending. Throws when Discord or the network fails; the delivery is retried later.
  */
 export async function deliverOne(
-  pool: Pool,
+  db: Database,
   fetch: typeof globalThis.fetch,
   webhookUrl: string,
   { sleep = pause }: DeliverOptions = {},
 ): Promise<boolean> {
-  const work = await claim(pool, DELIVERIES);
+  const work = await claim(db, deliveries);
   if (work === null) {
     return false;
   }
@@ -118,13 +118,13 @@ export async function deliverOne(
       signal: AbortSignal.timeout(15_000),
     });
   } catch (error) {
-    await retryLater(pool, DELIVERIES, work);
+    await retryLater(db, deliveries, work);
     throw error;
   }
   if (response.status === 429) {
     // Wait as long as Discord asks; sending sooner only extends the limit.
     const wait = seconds(response.headers.get("Retry-After") ?? "1");
-    await retryLater(pool, DELIVERIES, work, { delaySeconds: wait });
+    await retryLater(db, deliveries, work, { delaySeconds: wait });
     logger.warn("Discord answered HTTP 429; waiting %s s", wait);
     await sleep(wait);
     return true;
@@ -132,10 +132,10 @@ export async function deliverOne(
   if (!response.ok) {
     // Log only the status: the webhook URL is a secret.
     logger.warn("Discord answered HTTP %s", response.status);
-    await retryLater(pool, DELIVERIES, work);
+    await retryLater(db, deliveries, work);
     throw new HttpStatusError(response.status);
   }
-  if (!(await finish(pool, DELIVERIES, work))) {
+  if (!(await finish(db, deliveries, work))) {
     logger.warn("Delivery %s was sent after its lease expired; Discord may show it twice", work.eventId);
   }
   return true;
@@ -146,7 +146,7 @@ export async function deliverOne(
  * Returns false when `once` stops at a failed delivery, which stays pending.
  */
 export async function deliverPending(
-  pool: Pool,
+  db: Database,
   fetch: typeof globalThis.fetch,
   webhookUrl: string,
   { once = false, signal }: { once?: boolean; signal?: AbortSignal } = {},
@@ -155,7 +155,7 @@ export async function deliverPending(
   while (!signal?.aborted) {
     let processed: boolean;
     try {
-      processed = await deliverOne(pool, fetch, webhookUrl, { sleep });
+      processed = await deliverOne(db, fetch, webhookUrl, { sleep });
     } catch (error) {
       logFailure(error, "Discord delivery");
       if (once) {

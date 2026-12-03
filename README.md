@@ -53,7 +53,7 @@ or delete the stream.
 | `collector-store` | Collector database schema, page recording, `collector-store-migrate` |
 | `discord-store` | Discord database schema (inbox and queued messages), `discord-store-migrate` |
 | `nats-client` | NATS connection, stream and consumer names, stream settings and creation, the collectors' publisher |
-| `postgres-common` | PostgreSQL pools, queue leases, migration runner |
+| `postgres-common` | PostgreSQL connections (Drizzle), queue leases, migration runner |
 | `cli-common` | `.env` loading, Click-style environment options, JSON logs, clean stops on SIGTERM |
 | `test-support` | Test fixtures: disposable PostgreSQL databases and sample events |
 
@@ -88,9 +88,10 @@ examples; ports bind to localhost. The initialization SQL runs only on a fresh P
 volume. Provision separate secrets and TLS for a production deployment. Do not reuse the
 local credentials there.
 
-Schema changes are explicit migrations, listed in each store's `src/migrations.ts`. The
-`schema_migrations` table records the applied ones. Imports and collector startup do not
-connect or create tables. To migrate an externally hosted database:
+Each store declares its tables with Drizzle in `src/schema.ts`. After a schema change, run
+`pnpm --filter @bovie/<store> db:generate` to add a SQL migration to `src/drizzle/`. The
+`drizzle.__drizzle_migrations` table records the applied ones. Imports and collector startup do
+not connect or create tables. To migrate an externally hosted database:
 
 ```sh
 DATABASE_URL='postgres://user:password@host/collector_db' pnpm --filter @bovie/collector-store migrate

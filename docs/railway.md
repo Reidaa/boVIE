@@ -37,7 +37,7 @@ Railway provisions the connection variables of `postgres`. Each app builds its `
 from them: `PGUSER`, `PGPASSWORD`, the private domain and `PGPORT` of `postgres`, and its own
 database. All apps share the superuser credentials. [ADR 0001](adr/0001-service-based-services-with-one-offer-stream.md) explains why.
 Each app references only its own NATS password.
-The apps connect with postgres.js.
+The apps connect with Drizzle over postgres.js.
 NATS passwords start with `bovie_` so NATS reads them as strings.
 Retain an alphabetic prefix when rotating NATS passwords.
 Use only letters and digits when rotating `PGPASSWORD`: each `DATABASE_URL` contains it without encoding.

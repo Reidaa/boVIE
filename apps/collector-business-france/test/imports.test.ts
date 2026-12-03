@@ -12,7 +12,7 @@ test("imports do not open the database", async () => {
   const opened: string[] = [];
   vi.doMock("@bovie/postgres-common", async (original) => ({
     ...(await original<typeof import("@bovie/postgres-common")>()),
-    createPool: () => void opened.push("createPool"),
+    openDatabase: () => void opened.push("openDatabase"),
     loadDatabaseConfig: () => void opened.push("loadDatabaseConfig"),
   }));
   vi.doMock("@bovie/nats-client", async (original) => {

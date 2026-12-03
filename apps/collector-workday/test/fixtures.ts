@@ -1,7 +1,7 @@
 /** Synthetic Workday boards and responses, shaped like docs/workday-api.md, for the tests. */
 
 import type { OfferEvent } from "@bovie/offer-events";
-import type { Pool } from "@bovie/postgres-common";
+import type { Database } from "@bovie/postgres-common";
 import { type Board, parseBoard } from "../src/api.ts";
 import { type CollectOptions, collect, type Fetch } from "../src/workday.ts";
 
@@ -84,13 +84,13 @@ export const noWait = async () => {};
 
 /** Collect `boards` with `handler` as the source, without waiting, and return what was published. */
 export async function run(
-  pool: Pool,
+  db: Database,
   handler: Handler,
   boards: Board[],
   options: Partial<CollectOptions> = {},
 ): Promise<OfferEvent[]> {
   const published: OfferEvent[] = [];
-  await collect(pool, fakeFetch(handler), async (event) => void published.push(event), boards, {
+  await collect(db, fakeFetch(handler), async (event) => void published.push(event), boards, {
     wait: noWait,
     ...options,
   });

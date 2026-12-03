@@ -11,7 +11,7 @@ import { collect as collectWorkday } from "@bovie/collector-workday/src/workday.
 import { board, fakeFetch, pages, posting } from "@bovie/collector-workday/test/fixtures.ts";
 import { CONSUMER_CONFIG, ensureConsumer, receiveMessage } from "@bovie/discord-intake/src/intake.ts";
 import { deliverOne } from "@bovie/discord-sender/src/delivery.ts";
-import { accept, DELIVERIES } from "@bovie/discord-store";
+import { accept, deliveries } from "@bovie/discord-store";
 import { upgrade as upgradeDiscord } from "@bovie/discord-store/migrations";
 import { CONSUMER, deleteStream, ensureStream, manager, Publisher, STREAM, STREAM_CONFIG } from "@bovie/nats-client";
 import { type OfferEvent, parseOfferEvent } from "@bovie/offer-events";
@@ -128,9 +128,9 @@ describe.skipIf(!URL)("both sources through real JetStream", () => {
       vi.stubEnv("NATS_URL", URL);
       vi.stubEnv("NATS_USER", undefined);
       vi.stubEnv("NATS_PASSWORD", undefined);
-      const businessFrance = (await createDatabase(upgradeCollector)).pool;
-      const workday = (await createDatabase(upgradeCollector)).pool;
-      const discord = (await createDatabase(upgradeDiscord)).pool;
+      const businessFrance = (await createDatabase(upgradeCollector)).db;
+      const workday = (await createDatabase(upgradeCollector)).db;
+      const discord = (await createDatabase(upgradeDiscord)).db;
 
       const published: OfferEvent[] = [];
       {
@@ -175,8 +175,7 @@ describe.skipIf(!URL)("both sources through real JetStream", () => {
         await nc.close();
       }
 
-      const [row] = await discord`SELECT COUNT(*)::int AS n FROM ${discord(DELIVERIES)}`;
-      expect(row?.n).toBe(2);
+      expect(await discord.$count(deliveries)).toBe(2);
       const sent: string[] = [];
       const discordApi = async (input: string | URL | Request) => {
         sent.push(String(input));

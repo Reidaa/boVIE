@@ -13,6 +13,8 @@ RUN pnpm --filter @bovie/collector-business-france run build
 # The final image holds the bun runtime and the bundles: collector-business-france and collector-store-migrate.
 FROM oven/bun:1.4.5-slim
 COPY --from=build /app/apps/collector-business-france/dist/*.mjs /app/
+# collector-store-migrate reads its migrations from the drizzle folder beside it.
+COPY --from=build /app/apps/collector-business-france/dist/drizzle /app/drizzle
 RUN ln -s /app/collector-business-france.mjs /usr/local/bin/collector-business-france \
  && ln -s /app/collector-store-migrate.mjs /usr/local/bin/collector-store-migrate
 USER bun

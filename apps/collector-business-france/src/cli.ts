@@ -3,9 +3,10 @@
  * the program with `createProgram(stubs)` so that nothing connects.
  */
 import { configureLogging, logger, numberOption, prepareEnvironment } from "@bovie/cli-common";
+import { startRecording } from "@bovie/collector-store";
 import { Publisher } from "@bovie/nats-client";
 import type { OfferEvent } from "@bovie/offer-events";
-import { createPool, type DatabaseConfig, loadDatabaseConfig, type Pool } from "@bovie/postgres-common";
+import { type Database, type DatabaseConfig, loadDatabaseConfig, openDatabase } from "@bovie/postgres-common";
 import { Command, Option } from "commander";
 import packageJson from "../package.json" with { type: "json" };
 import { BusinessFranceApi } from "./api.ts";
@@ -20,17 +21,20 @@ export const DEFAULT_OFFER_LIMIT = 25;
 
 /** What a run opens and does. Tests replace them. */
 export interface CliDependencies {
-  createPool: (config: DatabaseConfig) => Pool;
+  openDatabase: (config: DatabaseConfig) => Database;
   openPublisher: () => Promise<{ publish: (event: OfferEvent) => Promise<void> } & AsyncDisposable>;
-  collect: (params: SearchParameters, pool: Pool, publish: (event: OfferEvent) => Promise<void>) => Promise<void>;
+  collect: (params: SearchParameters, db: Database, publish: (event: OfferEvent) => Promise<void>) => Promise<void>;
 }
 
 const defaultDependencies: CliDependencies = {
-  createPool,
+  openDatabase,
   openPublisher: () => Publisher.open(),
-  collect: (params, pool, publish) => {
-    const api = new BusinessFranceApi({ apiKey: process.env.BUSINESS_FRANCE_API_KEY });
-    return collect(params, pool, {
+  collect: async (params, db, publish) => {
+    const api = new BusinessFranceApi({
+      fetch: await startRecording(db, fetch),
+      apiKey: process.env.BUSINESS_FRANCE_API_KEY,
+    });
+    return collect(params, db, {
       search: (page) => api.searchIds(page),
       fetchJob: (offerId) => api.getFromId(offerId),
       publish,
@@ -133,13 +137,13 @@ export function createProgram(dependencies: CliDependencies = defaultDependencie
       logger.debug("Config: %j", config);
 
       logger.info("Starting ...");
-      const pool = dependencies.createPool(loadDatabaseConfig());
+      const db = dependencies.openDatabase(loadDatabaseConfig());
       try {
         try {
           await using publisher = await dependencies.openPublisher();
-          await dependencies.collect(params, pool, (event) => publisher.publish(event));
+          await dependencies.collect(params, db, (event) => publisher.publish(event));
         } finally {
-          await pool.end();
+          await db.$client.end();
         }
       } catch (error) {
         logger.error({ err: error }, "Business France collection failed");

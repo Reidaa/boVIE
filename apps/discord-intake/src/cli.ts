@@ -2,12 +2,12 @@
  * The `discord-intake` command. `main.ts` calls `main(process.argv)`.
  *
  * It runs until SIGTERM or SIGINT, or with `--once` until no message is available. On a
- * signal, it finishes the current message, then closes NATS and ends the PostgreSQL pool.
+ * signal, it finishes the current message, then closes NATS and closes the database.
  */
 import { configureLogging, loadDotEnv } from "@bovie/cli-common";
 import { stopOnSignals } from "@bovie/cli-common/shutdown";
 import { connect } from "@bovie/nats-client";
-import { createPool, loadDatabaseConfig } from "@bovie/postgres-common";
+import { loadDatabaseConfig, openDatabase } from "@bovie/postgres-common";
 import { Command } from "commander";
 import { consume } from "./intake.ts";
 
@@ -19,18 +19,18 @@ export async function main(argv: string[]): Promise<void> {
     .option("--once", "Drain currently available messages and exit.")
     .action(async ({ once = false }: { once?: boolean }, command: Command) => {
       configureLogging();
-      const pool = createPool(loadDatabaseConfig());
+      const db = openDatabase(loadDatabaseConfig());
       let drained: boolean;
       try {
         using stop = stopOnSignals("message");
         const nc = await connect();
         try {
-          drained = await consume(nc, pool, { once, signal: stop.signal });
+          drained = await consume(nc, db, { once, signal: stop.signal });
         } finally {
           await nc.close();
         }
       } finally {
-        await pool.end();
+        await db.$client.end();
       }
       if (!drained) {
         command.error("Error: Ingestion failed; message retained");

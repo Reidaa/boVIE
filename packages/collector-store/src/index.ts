@@ -11,7 +11,9 @@
  */
 
 import { contentHash, type OfferEvent, toPayload } from "@bovie/offer-events";
-import type { Pool } from "@bovie/postgres-common";
+import type { Database } from "@bovie/postgres-common";
+import { eq, inArray, sql } from "drizzle-orm";
+import { checkpoints, offers } from "./schema.ts";
 
 // Collectors run every 2 hours, so this is 6 runs in a row without results.
 export const MAX_SILENCE_MS = 12 * 60 * 60 * 1000;
@@ -22,9 +24,8 @@ export class SourceSilent extends Error {
 }
 
 /** Whether this collector already published the offer. Identities are case-sensitive. */
-export async function seen(pool: Pool, sourceOfferId: string): Promise<boolean> {
-  const rows = await pool`SELECT 1 FROM offers WHERE source_offer_id = ${sourceOfferId}`;
-  return rows.length > 0;
+export async function seen(db: Database, sourceOfferId: string): Promise<boolean> {
+  return (await db.$count(offers, eq(offers.sourceOfferId, sourceOfferId))) > 0;
 }
 
 /**
@@ -32,33 +33,41 @@ export async function seen(pool: Pool, sourceOfferId: string): Promise<boolean> 
  * one transaction. Call only after the broker acknowledged every event in `published`.
  */
 export async function recordPage(
-  pool: Pool,
+  db: Database,
   published: Iterable<OfferEvent>,
   observed: Iterable<string>,
   scan: string,
   offset: number,
 ): Promise<void> {
   const now = new Date();
-  await pool.begin(async (sql) => {
-    for (const event of published) {
+  await db.transaction(async (tx) => {
+    const rows = [...published].map((event) => ({
+      sourceOfferId: event.source_offer_id,
+      observedAt: event.observed_at,
+      eventId: event.event_id,
+      payload: toPayload(event),
+      contentHash: contentHash(event.offer),
+      lastSeenAt: now,
+    }));
+    if (rows.length > 0) {
       // A concurrent run may have recorded the same offer first; keep its row.
-      await sql`
-        INSERT INTO offers (source_offer_id, observed_at, event_id, payload, content_hash, last_seen_at)
-        VALUES (${event.source_offer_id}, ${event.observed_at}, ${event.event_id}, ${sql.json(toPayload(event))},
-                ${contentHash(event.offer)}, ${now})
-        ON CONFLICT DO NOTHING`;
+      await tx.insert(offers).values(rows).onConflictDoNothing();
     }
     const identities = [...observed];
     if (identities.length > 0) {
-      await sql`UPDATE offers SET last_seen_at = ${now} WHERE source_offer_id IN ${sql(identities)}`;
+      await tx.update(offers).set({ lastSeenAt: now }).where(inArray(offers.sourceOfferId, identities));
     }
     // An empty page keeps the last time the scan returned results.
-    await sql`
-      INSERT INTO checkpoints (scan, "offset", results_seen_at)
-      VALUES (${scan}, ${offset}, ${identities.length > 0 ? now : null})
-      ON CONFLICT (scan) DO UPDATE SET
-        "offset" = excluded."offset",
-        results_seen_at = COALESCE(excluded.results_seen_at, checkpoints.results_seen_at)`;
+    await tx
+      .insert(checkpoints)
+      .values({ scan, offset, resultsSeenAt: identities.length > 0 ? now : null })
+      .onConflictDoUpdate({
+        target: checkpoints.scan,
+        set: {
+          offset: sql`excluded."offset"`,
+          resultsSeenAt: sql`COALESCE(excluded.results_seen_at, ${checkpoints.resultsSeenAt})`,
+        },
+      });
   });
 }
 
@@ -66,9 +75,12 @@ export async function recordPage(
  * Throw SourceSilent unless the scan returned results within MAX_SILENCE_MS.
  * Call at the end of each run, after the last `recordPage`.
  */
-export async function requireRecentResults(pool: Pool, scan: string): Promise<void> {
-  const [row] = await pool`SELECT results_seen_at FROM checkpoints WHERE scan = ${scan}`;
-  const seenAt = (row?.results_seen_at as Date | null | undefined) ?? null;
+export async function requireRecentResults(db: Database, scan: string): Promise<void> {
+  const [row] = await db
+    .select({ resultsSeenAt: checkpoints.resultsSeenAt })
+    .from(checkpoints)
+    .where(eq(checkpoints.scan, scan));
+  const seenAt = row?.resultsSeenAt ?? null;
   if (seenAt === null) {
     throw new SourceSilent("The source has not returned any results yet");
   }
@@ -76,3 +88,6 @@ export async function requireRecentResults(pool: Pool, scan: string): Promise<vo
     throw new SourceSilent(`The source has returned no results since ${seenAt.toISOString()}`);
   }
 }
+
+export { RAW_RESPONSE_RETENTION_MS, startRecording } from "./raw-responses.ts";
+export { checkpoints, offers, rawResponses } from "./schema.ts";

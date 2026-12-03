@@ -16,7 +16,7 @@ test("the sender without a webhook turns delivery off", async () => {
   // Railway does not copy the sealed webhook into PR environments.
   process.chdir(mkdtempSync(join(tmpdir(), "bovie-sender-")));
   vi.stubEnv("DISCORD_WEBHOOK_URL", undefined);
-  // An invalid database URL makes the test fail if the sender opens a pool.
+  // An invalid database URL makes the test fail if the sender opens a db.
   vi.stubEnv("DATABASE_URL", "no delivery");
   const out: string[] = [];
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => out.push(String(chunk)) > 0);

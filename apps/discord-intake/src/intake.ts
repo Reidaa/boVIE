@@ -12,7 +12,7 @@ import { pause } from "@bovie/cli-common/shutdown";
 import { accept } from "@bovie/discord-store";
 import { CONSUMER, manager, STREAM, subject } from "@bovie/nats-client";
 import { parseOfferEvent } from "@bovie/offer-events";
-import type { Pool } from "@bovie/postgres-common";
+import type { Database } from "@bovie/postgres-common";
 import {
   AckPolicy,
   type ConsumerConfig,
@@ -101,14 +101,14 @@ export async function ensureConsumer(
  * the message is not a valid event for its subject.
  */
 export async function receiveMessage(
-  pool: Pool,
+  db: Database,
   message: Pick<IntakeMessage, "subject" | "data" | "ackAck">,
 ): Promise<void> {
   const event = parseOfferEvent(message.data);
   if (message.subject !== subject(event.source)) {
     throw new Error("Event source does not match its NATS subject");
   }
-  await accept(pool, event);
+  await accept(db, event);
   await message.ackAck({ timeout: 10_000 });
 }
 
@@ -118,9 +118,9 @@ export function retryDelay(deliveries: number): number {
 }
 
 /** Process one message. On failure, log it, schedule its next delivery and return false. */
-export async function handle(pool: Pool, message: IntakeMessage): Promise<boolean> {
+export async function handle(db: Database, message: IntakeMessage): Promise<boolean> {
   try {
-    await receiveMessage(pool, message);
+    await receiveMessage(db, message);
   } catch (error) {
     const deliveries = message.info.deliveryCount;
     logFailure(error, `Discord intake of stream message ${message.info.streamSequence} (delivery ${deliveries})`);
@@ -136,7 +136,7 @@ export async function handle(pool: Pool, message: IntakeMessage): Promise<boolea
  */
 export async function consume(
   nc: NatsConnection,
-  pool: Pool,
+  db: Database,
   { once = false, signal }: { once?: boolean; signal?: AbortSignal } = {},
 ): Promise<boolean> {
   // With `once`, a missing stream means there is nothing to drain.
@@ -152,7 +152,7 @@ export async function consume(
       }
       continue;
     }
-    if (!(await handle(pool, message)) && once) {
+    if (!(await handle(db, message)) && once) {
       return false;
     }
   }

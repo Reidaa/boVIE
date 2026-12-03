@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { logger } from "@bovie/cli-common";
 import { recordPage, requireRecentResults, seen } from "@bovie/collector-store";
 import { createOfferEvent, type OfferEvent, truncate } from "@bovie/offer-events";
-import type { Pool } from "@bovie/postgres-common";
+import type { Database } from "@bovie/postgres-common";
 import { displayFields } from "./display.ts";
 import type { Job } from "./job.ts";
 import type { SearchParameters } from "./search.ts";
@@ -56,7 +56,7 @@ export interface CollectOptions {
  */
 export async function collect(
   params: SearchParameters,
-  pool: Pool,
+  db: Database,
   { search, fetchJob, publish, pageSize = 25 }: CollectOptions,
 ): Promise<void> {
   const scan = scanKey(params);
@@ -67,7 +67,7 @@ export async function collect(
     const ids = await search({ ...params, skip: offset, limit: size });
     const events: OfferEvent[] = [];
     for (const identity of ids) {
-      if (await seen(pool, String(identity))) {
+      if (await seen(db, String(identity))) {
         continue;
       }
       const job = await fetchJob(identity);
@@ -81,7 +81,7 @@ export async function collect(
     for (const event of events) {
       await publish(event);
     }
-    await recordPage(pool, events, ids.map(String), scan, offset);
+    await recordPage(db, events, ids.map(String), scan, offset);
     for (const event of events) {
       logger.info("New offer: %s in %s at %s", event.offer.title, event.offer.country, event.offer.organization);
     }
@@ -89,5 +89,5 @@ export async function collect(
       break;
     }
   }
-  await requireRecentResults(pool, scan);
+  await requireRecentResults(db, scan);
 }

@@ -1,6 +1,6 @@
 /** Board parsing, normalization and collection with the collector store replaced by stubs. */
 import { createHash } from "node:crypto";
-import type { Pool } from "@bovie/postgres-common";
+import type { Database } from "@bovie/postgres-common";
 import { afterEach, expect, test, vi } from "vitest";
 import { ZodError } from "zod";
 import { jobDetailSchema } from "../src/api.ts";
@@ -15,7 +15,7 @@ vi.mock("@bovie/collector-store", async (importOriginal) => ({
   requireRecentResults: vi.fn(async () => {}),
 }));
 
-const pool = {} as Pool;
+const db = {} as Database;
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -72,10 +72,10 @@ test("pagination stops at limit and total", async () => {
     return serve(request);
   };
   // Workday returns page 1 again past the end, so `total` must stop the scan.
-  await run(pool, handler, [board()], { limit: 100 });
+  await run(db, handler, [board()], { limit: 100 });
   expect(offsets).toEqual([0, 20]);
   offsets.length = 0;
-  expect(await run(pool, handler, [board()], { limit: 25 })).toHaveLength(25);
+  expect(await run(db, handler, [board()], { limit: 25 })).toHaveLength(25);
   expect(offsets).toEqual([0, 20]);
 });
 
@@ -90,7 +90,7 @@ test("filters are sent in the search body", async () => {
   };
   const facets = { locationCountry: ["54c5b6971ffb4bf0b116fe7651ec789a"] };
   const filtered = board({ searchText: "data", appliedFacets: facets });
-  await run(pool, handler, [filtered]);
+  await run(db, handler, [filtered]);
   expect(bodies[0]?.searchText).toBe("data");
   expect(bodies[0]?.appliedFacets).toEqual(facets);
 });
@@ -102,7 +102,7 @@ test("a failed board does not stop the others", async () => {
   const broken = board({ url: "https://broken.wd1.myworkdayjobs.com/Careers" });
   const published: string[] = [];
   const collection = collect(
-    pool,
+    db,
     fakeFetch(handler),
     async (event) => void published.push(event.source_offer_id),
     [broken, board()],
@@ -124,7 +124,7 @@ test("removed and unposted jobs are skipped", async () => {
     }
     return serve(request);
   };
-  const published = await run(pool, handler, [board()]);
+  const published = await run(db, handler, [board()]);
   expect(published.map((event) => event.source_offer_id)).toEqual(["example/Careers/open"]);
 });
 
@@ -132,7 +132,7 @@ test("detail identity must match the posting", async () => {
   const serve = pages([[posting("listed")]]);
   const handler = (request: SentRequest) =>
     request.method === "GET" ? Response.json(detail("other")) : serve(request);
-  await expect(run(pool, handler, [board()])).rejects.toThrow(CollectionFailed);
+  await expect(run(db, handler, [board()])).rejects.toThrow(CollectionFailed);
 });
 
 test("a broker failure stops the run", async () => {
@@ -146,7 +146,7 @@ test("a broker failure stops the run", async () => {
     throw new Error("broker down");
   };
   const second = board({ url: "https://second.wd1.myworkdayjobs.com/Careers" });
-  await expect(collect(pool, fakeFetch(handler), publish, [board(), second], { wait: noWait })).rejects.toThrow(
+  await expect(collect(db, fakeFetch(handler), publish, [board(), second], { wait: noWait })).rejects.toThrow(
     "broker down",
   );
   expect(hosts).not.toContain("second.wd1.myworkdayjobs.com");
@@ -157,7 +157,7 @@ test("each request waits first and asks for JSON", async () => {
   const handler = pages([[posting("job")]]);
   const wait = async () => void events.push("wait");
   await collect(
-    pool,
+    db,
     fakeFetch((request) => {
       events.push(`${request.method} ${request.headers.get("accept")}`);
       return handler(request);

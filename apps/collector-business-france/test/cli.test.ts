@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
-import type { Pool } from "@bovie/postgres-common";
+import type { Database } from "@bovie/postgres-common";
 import { afterEach, expect, test, vi } from "vitest";
 import { type CliDependencies, createProgram, main } from "../src/cli.ts";
 import type { SearchParameters } from "../src/search.ts";
@@ -18,7 +18,7 @@ afterEach(() => {
 /** CLI dependencies that open nothing and hand each search to `collect`. */
 function dependencies(collect: CliDependencies["collect"]): CliDependencies {
   return {
-    createPool: () => ({ end: async () => {} }) as unknown as Pool,
+    openDatabase: () => ({ $client: { end: async () => {} } }) as unknown as Database,
     openPublisher: async () => ({
       publish: async () => {
         throw new Error("CLI tests replace collection");

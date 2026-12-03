@@ -13,6 +13,8 @@ RUN pnpm --filter @bovie/collector-workday run build
 # The final image holds the bun runtime and the bundles: collector-workday and collector-store-migrate.
 FROM oven/bun:1.4.5-slim
 COPY --from=build /app/apps/collector-workday/dist/*.mjs /app/
+# collector-store-migrate reads its migrations from the drizzle folder beside it.
+COPY --from=build /app/apps/collector-workday/dist/drizzle /app/drizzle
 RUN ln -s /app/collector-workday.mjs /usr/local/bin/collector-workday \
  && ln -s /app/collector-store-migrate.mjs /usr/local/bin/collector-store-migrate
 USER bun

@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Publisher } from "@bovie/nats-client";
-import { createPool } from "@bovie/postgres-common";
+import { openDatabase } from "@bovie/postgres-common";
 import { CommanderError } from "commander";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createProgram, main } from "../src/cli.ts";
@@ -11,7 +11,11 @@ import { collect } from "../src/workday.ts";
 
 vi.mock("@bovie/postgres-common", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@bovie/postgres-common")>()),
-  createPool: vi.fn(() => ({ end: async () => {} })),
+  openDatabase: vi.fn(() => ({ $client: { end: async () => {} } })),
+}));
+vi.mock("@bovie/collector-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@bovie/collector-store")>()),
+  startRecording: vi.fn(async (_pool: unknown, fetch: typeof globalThis.fetch) => fetch),
 }));
 vi.mock("@bovie/nats-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@bovie/nats-client")>()),
@@ -81,7 +85,7 @@ test.each([undefined, "", "[]"])("workday CLI without boards fails before connec
   if (value !== undefined) {
     vi.stubEnv("WORKDAY_BOARDS", value);
   }
-  vi.mocked(createPool).mockImplementation(() => {
+  vi.mocked(openDatabase).mockImplementation(() => {
     throw new Error("connected without boards");
   });
   vi.mocked(Publisher.open).mockImplementation(() => {
@@ -90,6 +94,6 @@ test.each([undefined, "", "[]"])("workday CLI without boards fails before connec
   const result = await invoke();
   expect(result.exitCode).toBe(2);
   expect(result.output).toContain("WORKDAY_BOARDS");
-  expect(createPool).not.toHaveBeenCalled();
+  expect(openDatabase).not.toHaveBeenCalled();
   expect(Publisher.open).not.toHaveBeenCalled();
 });

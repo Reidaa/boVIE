@@ -13,7 +13,7 @@
   "dependencies": {
     "@bovie/offer-events": "workspace:*",
     "@bovie/postgres-common": "workspace:*",
-    "postgres": "4.2.0",
+    "drizzle-orm": "0.45.4",
     "vitest": "5.1.2"
   }
 }

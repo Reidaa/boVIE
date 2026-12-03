@@ -9,7 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { logger } from "@bovie/cli-common";
 import { recordPage, requireRecentResults, SourceSilent, seen } from "@bovie/collector-store";
 import { createOfferEvent, type DisplayField, type OfferEvent, truncate } from "@bovie/offer-events";
-import type { Pool } from "@bovie/postgres-common";
+import type { Database } from "@bovie/postgres-common";
 import { ZodError, z } from "zod";
 import { type Board, boardSchema, detailResponseSchema, type JobDetail, jobId, searchResponseSchema } from "./api.ts";
 
@@ -142,7 +142,7 @@ async function readJson(response: Response, url: string): Promise<unknown> {
 }
 
 async function collectBoard(
-  pool: Pool,
+  db: Database,
   fetch: Fetch,
   publish: Publish,
   board: Board,
@@ -172,7 +172,7 @@ async function collectBoard(
     inspected += postings.length;
     const events: OfferEvent[] = [];
     for (const posting of postings) {
-      if (await seen(pool, `${board.name}/${jobId(posting)}`)) {
+      if (await seen(db, `${board.name}/${jobId(posting)}`)) {
         continue;
       }
       await wait();
@@ -198,7 +198,7 @@ async function collectBoard(
       await publish(event);
     }
     await recordPage(
-      pool,
+      db,
       events,
       postings.map((posting) => `${board.name}/${jobId(posting)}`),
       scan,
@@ -213,7 +213,7 @@ async function collectBoard(
       break;
     }
   }
-  await requireRecentResults(pool, scan);
+  await requireRecentResults(db, scan);
 }
 
 /** Errors that fail one board: HTTP, response shape and silent source. */
@@ -234,7 +234,7 @@ function isBoardFailure(error: unknown): boolean {
  * errors affect every board, so they stop the run at once.
  */
 export async function collect(
-  pool: Pool,
+  db: Database,
   fetch: Fetch,
   publish: Publish,
   boards: readonly Board[],
@@ -243,7 +243,7 @@ export async function collect(
   const failed: string[] = [];
   for (const board of boards) {
     try {
-      await collectBoard(pool, fetch, publish, board, { limit, wait });
+      await collectBoard(db, fetch, publish, board, { limit, wait });
     } catch (error) {
       if (!isBoardFailure(error)) {
         throw error;

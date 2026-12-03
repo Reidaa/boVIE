@@ -97,6 +97,12 @@ jobs:
           docker cp deploy/nats.conf bovie-test-nats-auth:/tmp/nats.conf
           docker start bovie-test-nats-auth
 
+      - name: Check that each schema has its migrations
+        # drizzle-kit generate writes a migration only when a schema changed without one.
+        # It prompts on an ambiguous rename, so a timeout stops a waiting prompt.
+        timeout-minutes: 5
+        run: pnpm --recursive --if-present run db:check
+
       - name: Lint, typecheck, test, and verify built artifacts
         run: pnpm exec turbo run lint format:check check test verify:packages
 

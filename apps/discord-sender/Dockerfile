@@ -13,6 +13,8 @@ RUN pnpm --filter @bovie/discord-sender run build
 # The final image holds the node runtime and the bundles: discord-sender and discord-store-migrate.
 FROM node:26.12.1-trixie-slim
 COPY --from=build /app/apps/discord-sender/dist/*.mjs /app/
+# discord-store-migrate reads its migrations from the drizzle folder beside it.
+COPY --from=build /app/apps/discord-sender/dist/drizzle /app/drizzle
 RUN ln -s /app/discord-sender.mjs /usr/local/bin/discord-sender \
  && ln -s /app/discord-store-migrate.mjs /usr/local/bin/discord-store-migrate
 USER node

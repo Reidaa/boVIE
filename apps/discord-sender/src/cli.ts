@@ -2,11 +2,11 @@
  * The `discord-sender` command. `main.ts` calls `main(process.argv)`.
  *
  * It runs until SIGTERM or SIGINT, or with `--once` until no delivery is pending. On a
- * signal, it finishes the current delivery, then ends the PostgreSQL pool.
+ * signal, it finishes the current delivery, then closes the database.
  */
 import { configureLogging, loadDotEnv, logger } from "@bovie/cli-common";
 import { stopOnSignals } from "@bovie/cli-common/shutdown";
-import { createPool, loadDatabaseConfig } from "@bovie/postgres-common";
+import { loadDatabaseConfig, openDatabase } from "@bovie/postgres-common";
 import { Command } from "commander";
 import { deliverPending } from "./delivery.ts";
 
@@ -25,13 +25,13 @@ export async function main(argv: string[]): Promise<void> {
         logger.warn("DISCORD_WEBHOOK_URL is not set; Discord delivery is off");
         return;
       }
-      const pool = createPool(loadDatabaseConfig());
+      const db = openDatabase(loadDatabaseConfig());
       let drained: boolean;
       try {
         using stop = stopOnSignals("delivery");
-        drained = await deliverPending(pool, fetch, webhook, { once, signal: stop.signal });
+        drained = await deliverPending(db, fetch, webhook, { once, signal: stop.signal });
       } finally {
-        await pool.end();
+        await db.$client.end();
       }
       if (!drained) {
         command.error("Error: Delivery failed; pending work retained");
