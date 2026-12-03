@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**/*.ts", "**/*.js", "**/*.json", "**/*.jsonc", "!**/dist", "!**/node_modules"]
+    "includes": ["**/*.ts", "**/*.js", "**/*.json", "**/*.jsonc", "!**/dist", "!**/node_modules", "!**/src/drizzle"]
   },
   "formatter": {
     "indentStyle": "space",

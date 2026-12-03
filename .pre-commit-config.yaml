@@ -1,4 +1,7 @@
 ---
+# drizzle-kit generates src/drizzle/ (migrations and snapshots); keep its output as written.
+exclude: ^packages/[^/]+/src/drizzle/
+
 repos:
   - repo: https://github.com/mpalmer/action-validator
     rev: v0.9.0
