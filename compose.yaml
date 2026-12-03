@@ -101,6 +101,7 @@ services:
       DATABASE_URL: postgres://collector_workday:local-collector-workday-only@postgres/collector_workday
       WORKDAY_BOARDS: ${WORKDAY_BOARDS:-}
       WORKDAY_LIMIT: ${WORKDAY_LIMIT:-40}
+      WORKDAY_START_JITTER: ${WORKDAY_START_JITTER:-0}
       NATS_URL: nats://nats:4222
       NATS_USER: collector-workday
       NATS_PASSWORD: ${NATS_COLLECTOR_WORKDAY_PASSWORD:-local-nats-collector-workday}

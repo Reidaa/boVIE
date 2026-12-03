@@ -2,6 +2,7 @@
  * The `collector-workday` command. `main(argv)` loads `.env`, then parses the options.
  * Importing this module neither connects nor reads the environment.
  */
+import { setTimeout } from "node:timers/promises";
 import { configureLogging, logger, numberOption, prepareEnvironment } from "@bovie/cli-common";
 import { startRecording } from "@bovie/collector-store";
 import { Publisher } from "@bovie/nats-client";
@@ -20,7 +21,17 @@ export function createProgram(): Command {
         .argParser(numberOption({ min: 1, integer: true }))
         .default(40),
     )
-    .action(async ({ boards: boardsJson = "", limit }: { boards?: string; limit: number }, command: Command) => {
+    .addOption(
+      new Option(
+        "--start-jitter <seconds>",
+        "Wait a random delay up to this many seconds before collecting, so that environments on the same schedule do not query Workday together.",
+      )
+        .env("WORKDAY_START_JITTER")
+        .argParser(numberOption({ min: 0, integer: true }))
+        .default(300),
+    )
+    .action(async (options: { boards?: string; limit: number; startJitter: number }, command: Command) => {
+      const { boards: boardsJson = "", limit, startJitter } = options;
       configureLogging();
       // Fail on configuration before connecting to PostgreSQL or NATS.
       let boards: ReturnType<typeof loadBoards>;
@@ -32,6 +43,7 @@ export function createProgram(): Command {
           code: "collector-workday.invalidBoards",
         });
       }
+      await setTimeout(Math.random() * startJitter * 1000);
       const db = openDatabase(loadDatabaseConfig());
       let failed = false;
       try {

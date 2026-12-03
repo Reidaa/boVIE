@@ -43,7 +43,10 @@ describeWithPostgres("collection with the collector database", () => {
       request.method === "POST" && request.body.offset === 20 ? new Response(null, { status: 503 }) : serve(request);
     const published: unknown[] = [];
     await expect(
-      collect(db, fakeFetch(handler), async (event) => void published.push(event), [board()], { wait: noWait }),
+      collect(db, fakeFetch(handler), async (event) => void published.push(event), [board()], {
+        wait: noWait,
+        sleep: noWait,
+      }),
     ).rejects.toThrow(CollectionFailed);
     expect(published).toHaveLength(20);
     expect(await db.$count(offers)).toBe(20);

@@ -2,6 +2,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { Publisher } from "@bovie/nats-client";
 import { openDatabase } from "@bovie/postgres-common";
 import { CommanderError } from "commander";
@@ -9,6 +10,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createProgram, main } from "../src/cli.ts";
 import { collect } from "../src/workday.ts";
 
+vi.mock("node:timers/promises", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:timers/promises")>()),
+  setTimeout: vi.fn(async () => {}),
+}));
 vi.mock("@bovie/postgres-common", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@bovie/postgres-common")>()),
   openDatabase: vi.fn(() => ({ $client: { end: async () => {} } })),
@@ -40,13 +45,16 @@ beforeEach(() => {
   process.chdir(mkdtempSync(join(tmpdir(), "collector-workday-")));
   vi.stubEnv("WORKDAY_BOARDS", undefined);
   vi.stubEnv("WORKDAY_LIMIT", undefined);
+  vi.stubEnv("WORKDAY_START_JITTER", undefined);
   vi.stubEnv("DATABASE_URL", "postgres://u:p@localhost/source");
 });
 
 afterEach(() => {
   process.chdir(startDirectory);
   vi.unstubAllEnvs();
-  vi.clearAllMocks();
+  // Back to the stub implementations above: some tests replace them.
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
 });
 
 /** Run the CLI in process: return its exit status and everything Commander wrote. */
@@ -96,4 +104,20 @@ test.each([undefined, "", "[]"])("workday CLI without boards fails before connec
   expect(result.output).toContain("WORKDAY_BOARDS");
   expect(openDatabase).not.toHaveBeenCalled();
   expect(Publisher.open).not.toHaveBeenCalled();
+});
+
+test("workday CLI waits a random start delay before collecting", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  const events: string[] = [];
+  vi.mocked(setTimeout).mockImplementation(async (ms) => void events.push(`wait ${ms}`));
+  vi.mocked(collect).mockImplementation(async () => void events.push("collect"));
+  let result = await invoke(["--boards", `[${BOARD}}]`]);
+  expect(result.exitCode, result.output).toBe(0);
+  // Half of the default 300 s window.
+  expect(events).toEqual(["wait 150000", "collect"]);
+  events.length = 0;
+  vi.stubEnv("WORKDAY_START_JITTER", "0");
+  result = await invoke(["--boards", `[${BOARD}}]`]);
+  expect(result.exitCode, result.output).toBe(0);
+  expect(events).toEqual(["wait 0", "collect"]);
 });

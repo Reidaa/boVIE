@@ -127,6 +127,11 @@ public career site URL and company name. `searchText` and
 `appliedFacets` are optional and go unchanged into Workday's job list request.
 Empty values collect every job. `WORKDAY_LIMIT` (default 40) bounds the postings
 inspected per board and run. The collector waits one second before each request.
+Before it starts, the collector waits a random delay of up to `WORKDAY_START_JITTER` seconds
+(default 300; 0 locally), so that production and PR environments on the same schedule do not
+query Workday together. When Workday answers 429, 502, 503 or 504, the collector retries the
+request up to 3 times: after the `Retry-After` delay (at most 60 s), or else after a random
+delay of up to 2 s, 4 s, then 8 s.
 A failed board does not stop the others, but it fails the run.
 
 ```sh

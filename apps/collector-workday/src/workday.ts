@@ -16,6 +16,13 @@ import { type Board, boardSchema, detailResponseSchema, type JobDetail, jobId, s
 // Workday rejects a larger page with 400.
 export const PAGE_SIZE = 20;
 export const TIMEOUT_MS = 15_000;
+/** Answers that mean "try again later": rate limit and gateway or overload errors. */
+const RETRY_STATUSES = new Set([429, 502, 503, 504]);
+const MAX_RETRIES = 3;
+/** The backoff limit of the first retry; it doubles on each retry. */
+const BACKOFF_BASE_MS = 2000;
+/** The longest Retry-After delay the collector accepts. */
+const MAX_RETRY_AFTER_MS = 60_000;
 
 /** The subset of the global `fetch` that the collector uses. Tests pass a stub. */
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -26,7 +33,13 @@ export interface CollectOptions {
   limit?: number;
   /** Runs before each request. The default waits one second, to be gentle with Workday. */
   wait?: () => Promise<void>;
+  /** Waits `ms` milliseconds before a retry. Tests pass a stub. */
+  sleep?: (ms: number) => Promise<unknown>;
+  /** A number in [0, 1) that picks the jittered backoff delay. Tests pass a constant. */
+  random?: () => number;
 }
+
+type Retry = Required<Pick<CollectOptions, "sleep" | "random">>;
 
 /** At least one board failed; the others were still collected. */
 export class CollectionFailed extends Error {
@@ -111,18 +124,43 @@ export function scanId(board: Board, limit: number): string {
   return createHash("sha256").update(key).digest("hex");
 }
 
-/** Send one Workday request. It does not follow redirects and times out after 15 seconds. */
-async function send(fetch: Fetch, url: string, init: RequestInit = {}): Promise<Response> {
-  try {
-    return await fetch(url, {
-      ...init,
-      headers: { Accept: "application/json", ...init.headers },
-      redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-  } catch (error) {
-    throw new HttpError(`${init.method ?? "GET"} ${url} failed`, { cause: error });
+/**
+ * Send one Workday request. It does not follow redirects and each attempt times out after 15
+ * seconds. A 429, 502, 503 or 504 answer is retried up to MAX_RETRIES times: after its
+ * Retry-After seconds (at most 60 s), or else after a random delay up to 2 s, 4 s, then 8 s
+ * ("full jitter"), so that collectors that were limited together do not retry together.
+ * The last answer is returned as is.
+ */
+async function send(fetch: Fetch, retry: Retry, url: string, init: RequestInit = {}): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...init,
+        headers: { Accept: "application/json", ...init.headers },
+        redirect: "manual",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (error) {
+      throw new HttpError(`${init.method ?? "GET"} ${url} failed`, { cause: error });
+    }
+    if (!RETRY_STATUSES.has(response.status) || attempt >= MAX_RETRIES) {
+      return response;
+    }
+    await response.body?.cancel().catch(() => {});
+    const delay = retryAfter(response) ?? retry.random() * BACKOFF_BASE_MS * 2 ** attempt;
+    logger.warn("Workday returned %s for %s; retrying in %s ms", response.status, url, Math.round(delay));
+    await retry.sleep(delay);
   }
+}
+
+/** The Retry-After delay in milliseconds, capped at 60 s. Undefined when absent or not in seconds. */
+function retryAfter(response: Response): number | undefined {
+  const value = response.headers.get("Retry-After")?.trim();
+  if (!value || !/^\d+$/.test(value)) {
+    return undefined;
+  }
+  return Math.min(Number(value) * 1000, MAX_RETRY_AFTER_MS);
 }
 
 /** The response body as JSON. Throws HttpError for a status outside 2xx or a failed read. */
@@ -146,7 +184,7 @@ async function collectBoard(
   fetch: Fetch,
   publish: Publish,
   board: Board,
-  { limit, wait }: Required<CollectOptions>,
+  { limit, wait, ...retry }: Required<CollectOptions>,
 ): Promise<void> {
   const scan = scanId(board, limit);
   let inspected = 0;
@@ -156,7 +194,7 @@ async function collectBoard(
   while (inspected < limit) {
     await wait();
     const searchUrl = `${board.apiUrl}/jobs`;
-    const response = await send(fetch, searchUrl, {
+    const response = await send(fetch, retry, searchUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -177,7 +215,7 @@ async function collectBoard(
       }
       await wait();
       const detailUrl = `${board.apiUrl}${posting.externalPath}`;
-      const detail = await send(fetch, detailUrl);
+      const detail = await send(fetch, retry, detailUrl);
       if (detail.status === 404 || detail.status === 410) {
         // The job was removed after the list showed it.
         await detail.body?.cancel().catch(() => {});
@@ -238,12 +276,17 @@ export async function collect(
   fetch: Fetch,
   publish: Publish,
   boards: readonly Board[],
-  { limit = 40, wait = () => setTimeout(1000) }: CollectOptions = {},
+  {
+    limit = 40,
+    wait = () => setTimeout(1000),
+    sleep = (ms) => setTimeout(ms),
+    random = Math.random,
+  }: CollectOptions = {},
 ): Promise<void> {
   const failed: string[] = [];
   for (const board of boards) {
     try {
-      await collectBoard(db, fetch, publish, board, { limit, wait });
+      await collectBoard(db, fetch, publish, board, { limit, wait, sleep, random });
     } catch (error) {
       if (!isBoardFailure(error)) {
         throw error;

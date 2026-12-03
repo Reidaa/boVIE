@@ -113,6 +113,46 @@ test("a failed board does not stop the others", async () => {
   expect(published).toEqual(["example/Careers/job"]);
 });
 
+test("a rate-limited request is retried after Retry-After", async () => {
+  const serve = pages([[posting("job")]]);
+  let limited = 1;
+  const handler = (request: SentRequest) =>
+    request.method === "GET" && limited-- > 0
+      ? new Response(null, { status: 429, headers: { "Retry-After": "7" } })
+      : serve(request);
+  const sleeps: number[] = [];
+  const published = await run(db, handler, [board()], { sleep: async (ms) => void sleeps.push(ms) });
+  expect(published.map((event) => event.source_offer_id)).toEqual(["example/Careers/job"]);
+  expect(sleeps).toEqual([7000]);
+});
+
+test("a Retry-After delay is capped at one minute", async () => {
+  const serve = pages([[posting("job")]]);
+  let limited = 1;
+  const handler = (request: SentRequest) =>
+    limited-- > 0 ? new Response(null, { status: 429, headers: { "Retry-After": "3600" } }) : serve(request);
+  const sleeps: number[] = [];
+  await run(db, handler, [board()], { sleep: async (ms) => void sleeps.push(ms) });
+  expect(sleeps).toEqual([60_000]);
+});
+
+test("an unavailable board is retried with jittered backoff, then fails", async () => {
+  let attempts = 0;
+  const handler = () => {
+    attempts++;
+    return new Response(null, { status: 503 });
+  };
+  const sleeps: number[] = [];
+  const collection = run(db, handler, [board()], {
+    sleep: async (ms) => void sleeps.push(ms),
+    random: () => 0.5,
+  });
+  await expect(collection).rejects.toThrow(CollectionFailed);
+  expect(attempts).toBe(4);
+  // Half of the 2 s, 4 s and 8 s backoff limits.
+  expect(sleeps).toEqual([1000, 2000, 4000]);
+});
+
 test("removed and unposted jobs are skipped", async () => {
   const serve = pages([[posting("gone"), posting("draft"), posting("open")]]);
   const handler = (request: SentRequest) => {

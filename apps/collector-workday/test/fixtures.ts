@@ -82,7 +82,7 @@ export function pages(pageList: unknown[][], { total }: { total?: number } = {})
 
 export const noWait = async () => {};
 
-/** Collect `boards` with `handler` as the source, without waiting, and return what was published. */
+/** Collect `boards` with `handler` as the source, without waiting or sleeping, and return what was published. */
 export async function run(
   db: Database,
   handler: Handler,
@@ -92,6 +92,7 @@ export async function run(
   const published: OfferEvent[] = [];
   await collect(db, fakeFetch(handler), async (event) => void published.push(event), boards, {
     wait: noWait,
+    sleep: noWait,
     ...options,
   });
   return published;
