@@ -110,7 +110,8 @@ export function parseBoard(input: unknown): Board {
   return boardSchema.parse(input);
 }
 
-const postingSchema = z.object({
+/** One entry of a search page. `collectBoard` validates each entry alone and skips a malformed one. */
+export const postingSchema = z.object({
   title: z.string(),
   externalPath: z.string().refine((path) => path.startsWith("/job/") && !path.includes(".."), {
     message: "Unexpected Workday job path",
@@ -127,7 +128,8 @@ export function jobId(posting: Posting): string {
 export const searchResponseSchema = z.object({
   // Set only on the first page; later pages return 0.
   total: z.number().int().min(0),
-  jobPostings: z.array(postingSchema),
+  // Validated one by one with postingSchema, so one malformed entry does not fail the page.
+  jobPostings: z.array(z.unknown()),
 });
 
 const optionalText = z

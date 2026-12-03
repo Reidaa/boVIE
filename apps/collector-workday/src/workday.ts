@@ -11,7 +11,16 @@ import { recordPage, requireRecentResults, SourceSilent, seen } from "@bovie/col
 import { createOfferEvent, type DisplayField, type OfferEvent, truncate } from "@bovie/offer-events";
 import type { Database } from "@bovie/postgres-common";
 import { ZodError, z } from "zod";
-import { type Board, boardSchema, detailResponseSchema, type JobDetail, jobId, searchResponseSchema } from "./api.ts";
+import {
+  type Board,
+  boardSchema,
+  detailResponseSchema,
+  type JobDetail,
+  jobId,
+  type Posting,
+  postingSchema,
+  searchResponseSchema,
+} from "./api.ts";
 
 // Workday rejects a larger page with 400.
 export const PAGE_SIZE = 20;
@@ -179,6 +188,26 @@ async function readJson(response: Response, url: string): Promise<unknown> {
   }
 }
 
+/**
+ * The entries of a search page that are valid postings. Workday has listed an entry without
+ * title and path; such an entry is logged and skipped, and raw_responses keeps the page.
+ */
+function validPostings(board: Board, entries: unknown[], offset: number): Posting[] {
+  return entries.flatMap((entry, index) => {
+    const parsed = postingSchema.safeParse(entry);
+    if (parsed.success) {
+      return [parsed.data];
+    }
+    logger.warn(
+      "Workday board %s listed a malformed posting at offset %s; skipping it: %s",
+      board.name,
+      offset + index,
+      z.prettifyError(parsed.error),
+    );
+    return [];
+  });
+}
+
 async function collectBoard(
   db: Database,
   fetch: Fetch,
@@ -206,8 +235,9 @@ async function collectBoard(
     });
     const result = searchResponseSchema.parse(await readJson(response, searchUrl));
     total ??= result.total;
-    const postings = result.jobPostings.slice(0, limit - inspected);
-    inspected += postings.length;
+    const entries = result.jobPostings.slice(0, limit - inspected);
+    inspected += entries.length;
+    const postings = validPostings(board, entries, offset);
     const events: OfferEvent[] = [];
     for (const posting of postings) {
       if (await seen(db, `${board.name}/${jobId(posting)}`)) {

@@ -1,5 +1,7 @@
 /** Board parsing, normalization and collection with the collector store replaced by stubs. */
 import { createHash } from "node:crypto";
+import { logger } from "@bovie/cli-common";
+import { recordPage } from "@bovie/collector-store";
 import type { Database } from "@bovie/postgres-common";
 import { afterEach, expect, test, vi } from "vitest";
 import { ZodError } from "zod";
@@ -166,6 +168,22 @@ test("removed and unposted jobs are skipped", async () => {
   };
   const published = await run(db, handler, [board()]);
   expect(published.map((event) => event.source_offer_id)).toEqual(["example/Careers/open"]);
+});
+
+test("malformed postings are skipped with a warning", async () => {
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  // Workday once listed a posting without title and externalPath; a path must stay under /job/.
+  const malformed = [{ postedOn: "Posted Today" }, { ...posting("x"), externalPath: "/job/../../admin" }];
+  const requests: SentRequest[] = [];
+  const serve = pages([[posting("first"), ...malformed, posting("last")]]);
+  const published = await run(db, (request) => (requests.push(request), serve(request)), [board()]);
+  expect(published.map((event) => event.source_offer_id)).toEqual(["example/Careers/first", "example/Careers/last"]);
+  expect(requests.filter((request) => request.method === "GET").map((request) => request.url.pathname)).toEqual([
+    `${API}/job/Paris/first`,
+    `${API}/job/Paris/last`,
+  ]);
+  expect(vi.mocked(recordPage).mock.calls[0]?.[2]).toEqual(["example/Careers/first", "example/Careers/last"]);
+  expect(warn).toHaveBeenCalledTimes(2);
 });
 
 test("detail identity must match the posting", async () => {
