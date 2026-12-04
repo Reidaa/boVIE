@@ -14,7 +14,7 @@ headers: []
 method: GET
 name: Find One
 sortPriority: -1783382601123.0
-url: https://civiweb-api-prd.azurewebsites.net/api/Offers/details/244342
+url: https://api-mon-vie-via.businessfrance.fr/api/Offers/details/244342
 urlParameters: []
 settingSendCookies:
   enabled: false

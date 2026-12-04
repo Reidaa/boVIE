@@ -35,7 +35,7 @@ headers:
 method: POST
 name: Search
 sortPriority: -1783382601123.0
-url: https://civiweb-api-prd.azurewebsites.net/api/Offers/search
+url: https://api-mon-vie-via.businessfrance.fr/api/Offers/search
 urlParameters: []
 settingSendCookies:
   enabled: false

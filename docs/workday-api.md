@@ -65,5 +65,5 @@ the title changes later (a Sanofi posting titled "spectrométrie" has the slug
 "chromatographie"). A reposted requisition gets a new suffix (`_R0340738-2` at Thales),
 so it is a new offer.
 
-`tests/test_workday.py` uses synthetic responses with this shape. The tests make no
+`apps/collector-workday/test/` uses synthetic responses with this shape. The tests make no
 live requests.

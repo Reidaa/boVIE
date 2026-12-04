@@ -1,0 +1,22 @@
+{
+  "name": "@bovie/postgres-common",
+  "version": "0.5.0",
+  "private": true,
+  "description": "PostgreSQL databases (Drizzle), queue leases, migration runner",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./migrate": "./src/migrate.ts",
+    "./queue": "./src/queue.ts",
+    "./queue-table": "./src/queue-table.ts"
+  },
+  "scripts": {
+    "check": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@bovie/cli-common": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "postgres": "4.2.0"
+  }
+}

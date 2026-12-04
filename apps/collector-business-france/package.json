@@ -1,0 +1,29 @@
+{
+  "name": "@bovie/collector-business-france",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Collect Business France VIE/VIA offers and publish the new ones",
+  "type": "module",
+  "bin": {
+    "collector-business-france": "./src/main.ts"
+  },
+  "scripts": {
+    "start": "bun src/main.ts",
+    "build": "bun build src/main.ts --target=bun --outfile dist/collector-business-france.mjs --metafile=dist/meta/collector-business-france.json && bun build node_modules/@bovie/collector-store/src/migrate-cli.ts --target=bun --outfile dist/collector-store-migrate.mjs --metafile=dist/meta/collector-store-migrate.json && rm -rf dist/drizzle && cp -R node_modules/@bovie/collector-store/src/drizzle dist/drizzle",
+    "check": "tsc -p .",
+    "test": "bun --bun vitest run",
+    "verify:packages": "node ../../scripts/check-bundles.ts"
+  },
+  "dependencies": {
+    "@bovie/cli-common": "workspace:*",
+    "@bovie/collector-store": "workspace:*",
+    "@bovie/postgres-common": "workspace:*",
+    "@bovie/nats-client": "workspace:*",
+    "@bovie/offer-events": "workspace:*",
+    "commander": "15.1.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@bovie/test-support": "workspace:*"
+  }
+}

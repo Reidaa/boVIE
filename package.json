@@ -2,18 +2,26 @@
   "name": "bovie",
   "private": true,
   "packageManager": "pnpm@12.18.0",
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "build": "turbo run build",
     "check": "turbo run check",
-    "format": "turbo run format",
-    "format:check": "turbo run format:check",
-    "lint": "turbo run lint",
+    "format": "biome format --write",
+    "format:check": "biome format",
+    "lint": "biome lint",
     "test": "turbo run test",
     "verify": "turbo run lint format:check check test verify:packages"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@j178/prek": "0.5.12",
+    "@types/node": "26.6.11",
     "railway": "3.16.0",
-    "turbo": "2.11.10"
-  },
-  "type": "module"
+    "turbo": "2.11.10",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
 }

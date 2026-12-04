@@ -2,16 +2,16 @@ x-app: &app
   profiles: [workers]
 
 services:
-  mysql:
-    image: mysql:26.10
-    ports: ["127.0.0.1:3306:3306"]
+  postgres:
+    image: postgres:19-alpine
+    ports: ["127.0.0.1:5432:5432"]
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-local-root-only}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-postgres-only}
     volumes:
-      - mysql:/var/lib/mysql
-      - ./deploy/mysql-init.sql:/docker-entrypoint-initdb.d/01-domains.sql:ro
+      - postgres:/var/lib/postgresql
+      - ./deploy/postgres-init.sql:/docker-entrypoint-initdb.d/01-domains.sql:ro
     healthcheck:
-      test: [CMD-SHELL, 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysql -h 127.0.0.1 -u root -e "SELECT 1"']
+      test: [CMD, pg_isready, -U, postgres, -h, 127.0.0.1]
       interval: 5s
       timeout: 5s
       retries: 30
@@ -23,7 +23,6 @@ services:
     environment:
       NATS_SETUP_PASSWORD: ${NATS_SETUP_PASSWORD:-local-nats-setup}
       NATS_COLLECTOR_BUSINESS_FRANCE_PASSWORD: ${NATS_COLLECTOR_BUSINESS_FRANCE_PASSWORD:-local-nats-collector-business-france}
-      NATS_COLLECTOR_WTTJ_PASSWORD: ${NATS_COLLECTOR_WTTJ_PASSWORD:-local-nats-collector-wttj}
       NATS_COLLECTOR_WORKDAY_PASSWORD: ${NATS_COLLECTOR_WORKDAY_PASSWORD:-local-nats-collector-workday}
       NATS_DISCORD_INTAKE_PASSWORD: ${NATS_DISCORD_INTAKE_PASSWORD:-local-nats-discord-intake}
     volumes:
@@ -43,21 +42,9 @@ services:
     image: bovie-collector-business-france:local
     command: [collector-store-migrate]
     environment:
-      DATABASE_URL: mysql+pymysql://collector_business_france:local-collector-business-france-only@mysql/collector_business_france
+      DATABASE_URL: postgres://collector_business_france:local-collector-business-france-only@postgres/collector_business_france
     depends_on:
-      mysql: {condition: service_healthy}
-
-  migrate-collector-wttj:
-    <<: *app
-    build:
-      context: .
-      dockerfile: apps/collector-wttj/Dockerfile
-    image: bovie-collector-wttj:local
-    command: [collector-store-migrate]
-    environment:
-      DATABASE_URL: mysql+pymysql://collector_wttj:local-collector-wttj-only@mysql/collector_wttj
-    depends_on:
-      mysql: {condition: service_healthy}
+      postgres: {condition: service_healthy}
 
   migrate-collector-workday:
     <<: *app
@@ -67,9 +54,9 @@ services:
     image: bovie-collector-workday:local
     command: [collector-store-migrate]
     environment:
-      DATABASE_URL: mysql+pymysql://collector_workday:local-collector-workday-only@mysql/collector_workday
+      DATABASE_URL: postgres://collector_workday:local-collector-workday-only@postgres/collector_workday
     depends_on:
-      mysql: {condition: service_healthy}
+      postgres: {condition: service_healthy}
 
   migrate-discord:
     <<: *app
@@ -79,9 +66,9 @@ services:
     image: bovie-discord-intake:local
     command: [discord-store-migrate]
     environment:
-      DATABASE_URL: mysql+pymysql://discord:local-discord-only@mysql/discord
+      DATABASE_URL: postgres://discord:local-discord-only@postgres/discord
     depends_on:
-      mysql: {condition: service_healthy}
+      postgres: {condition: service_healthy}
 
   collector-business-france:
     <<: *app
@@ -91,7 +78,7 @@ services:
     image: bovie-collector-business-france:local
     command: [collector-business-france]
     environment:
-      DATABASE_URL: mysql+pymysql://collector_business_france:local-collector-business-france-only@mysql/collector_business_france
+      DATABASE_URL: postgres://collector_business_france:local-collector-business-france-only@postgres/collector_business_france
       BUSINESS_FRANCE_LIMIT: ${BUSINESS_FRANCE_LIMIT:-25}
       BUSINESS_FRANCE_REGION: ${BUSINESS_FRANCE_REGION:-}
       BUSINESS_FRANCE_COUNTRY: ${BUSINESS_FRANCE_COUNTRY:-}
@@ -103,26 +90,6 @@ services:
       migrate-collector-business-france: {condition: service_completed_successfully}
       nats: {condition: service_healthy}
 
-  collector-wttj:
-    <<: *app
-    build:
-      context: .
-      dockerfile: apps/collector-wttj/Dockerfile
-    image: bovie-collector-wttj:local
-    command: [collector-wttj]
-    environment:
-      DATABASE_URL: mysql+pymysql://collector_wttj:local-collector-wttj-only@mysql/collector_wttj
-      WTTJ_QUERY: ${WTTJ_QUERY:-}
-      WTTJ_CONTRACTS: ${WTTJ_CONTRACTS:-}
-      WTTJ_LIMIT: ${WTTJ_LIMIT:-50}
-      WTTJ_MAX_PAGES: ${WTTJ_MAX_PAGES:-5}
-      NATS_URL: nats://nats:4222
-      NATS_USER: collector-wttj
-      NATS_PASSWORD: ${NATS_COLLECTOR_WTTJ_PASSWORD:-local-nats-collector-wttj}
-    depends_on:
-      migrate-collector-wttj: {condition: service_completed_successfully}
-      nats: {condition: service_healthy}
-
   collector-workday:
     <<: *app
     build:
@@ -131,9 +98,10 @@ services:
     image: bovie-collector-workday:local
     command: [collector-workday]
     environment:
-      DATABASE_URL: mysql+pymysql://collector_workday:local-collector-workday-only@mysql/collector_workday
+      DATABASE_URL: postgres://collector_workday:local-collector-workday-only@postgres/collector_workday
       WORKDAY_BOARDS: ${WORKDAY_BOARDS:-}
       WORKDAY_LIMIT: ${WORKDAY_LIMIT:-40}
+      WORKDAY_START_JITTER: ${WORKDAY_START_JITTER:-0}
       NATS_URL: nats://nats:4222
       NATS_USER: collector-workday
       NATS_PASSWORD: ${NATS_COLLECTOR_WORKDAY_PASSWORD:-local-nats-collector-workday}
@@ -150,7 +118,7 @@ services:
     command: [discord-intake]
     restart: unless-stopped
     environment:
-      DATABASE_URL: mysql+pymysql://discord:local-discord-only@mysql/discord
+      DATABASE_URL: postgres://discord:local-discord-only@postgres/discord
       NATS_URL: nats://nats:4222
       NATS_USER: discord-intake
       NATS_PASSWORD: ${NATS_DISCORD_INTAKE_PASSWORD:-local-nats-discord-intake}
@@ -167,11 +135,11 @@ services:
     command: [discord-sender]
     restart: unless-stopped
     environment:
-      DATABASE_URL: mysql+pymysql://discord:local-discord-only@mysql/discord
+      DATABASE_URL: postgres://discord:local-discord-only@postgres/discord
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
     depends_on:
       migrate-discord: {condition: service_completed_successfully}
 
 volumes:
-  mysql:
+  postgres:
   nats:

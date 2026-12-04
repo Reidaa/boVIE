@@ -1,0 +1,158 @@
+/**
+ * The OfferEvent schema that every app exchanges over the `offers.*.v1` NATS subjects.
+ *
+ * Collectors build events with `createOfferEvent` and send `serializeOfferEvent(event)`.
+ * Consumers read messages with `parseOfferEvent`. Field names are the wire names, so the
+ * JSON and the TypeScript types match one to one.
+ */
+import { createHash } from "node:crypto";
+import { v5 as uuidv5 } from "uuid";
+import { z } from "zod";
+
+export const EVENT_TYPES = ["discovered", "updated", "closed"] as const;
+export const SOURCES = ["business_france", "workday"] as const;
+export type EventType = (typeof EVENT_TYPES)[number];
+export type Source = (typeof SOURCES)[number];
+
+// Changing this namespace changes every event ID and defeats republish deduplication.
+export const EVENT_NAMESPACE = "a29ccd0b-e431-445f-8881-a6ad4aa872bf";
+
+/** A string of `min` to `max` characters. Zod counts code points, so an emoji counts once. */
+function text(min: number, max: number) {
+  return z.string().min(min).max(max);
+}
+
+/**
+ * The first `max` characters (code points) of `value`, the unit of the schema's limits.
+ * Collectors and the sender use it to fit text into those limits and Discord's.
+ */
+export function truncate(value: string, max: number): string {
+  return value.length <= max ? value : Array.from(value).slice(0, max).join("");
+}
+
+/** An http(s) URL with a host, stored in WHATWG normal form. */
+const httpUrl = z
+  .string()
+  .max(2083)
+  .transform((value, context) => {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      context.addIssue({ code: "custom", message: "Invalid URL" });
+      return z.NEVER;
+    }
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname) {
+      context.addIssue({ code: "custom", message: "URL must use http or https and have a host" });
+      return z.NEVER;
+    }
+    return url.href;
+  });
+
+/** A timezone-aware timestamp. Naive ISO strings are rejected. */
+const awareDate = z.union([
+  z.date(),
+  z.iso.datetime({ offset: true, local: false }).transform((value) => new Date(value)),
+]);
+
+const displayField = z.object({
+  name: text(1, 256),
+  value: text(1, 1024),
+  inline: z.boolean().default(true),
+});
+
+const offerDetails = z.object({
+  title: text(1, 256),
+  organization: z.string(),
+  country: z.string(),
+  city: z.string(),
+  url: httpUrl,
+  fields: z.array(displayField).max(25).default([]),
+});
+
+export type DisplayField = z.output<typeof displayField>;
+export type OfferDetails = z.output<typeof offerDetails>;
+
+/** The offer content as compact JSON, in a fixed field order, so its hash is stable. */
+function offerJson(offer: OfferDetails): string {
+  return JSON.stringify({
+    title: offer.title,
+    organization: offer.organization,
+    country: offer.country,
+    city: offer.city,
+    url: offer.url,
+    fields: offer.fields.map(({ name, value, inline }) => ({ name, value, inline })),
+  });
+}
+
+/** SHA-256 of the offer content. Update events and the collectors' offers table use it. */
+export function contentHash(offer: OfferDetails): string {
+  return createHash("sha256").update(offerJson(offer)).digest("hex");
+}
+
+/** Republishing the same change yields the same ID, so consumers can drop it. */
+export function stableEventId(event: {
+  source: Source;
+  source_offer_id: string;
+  type: EventType;
+  offer: OfferDetails;
+}): string {
+  let identity = `${event.source}:${event.source_offer_id}:${event.type}`;
+  if (event.type === "updated") {
+    identity += `:${contentHash(event.offer)}`;
+  }
+  return uuidv5(identity, EVENT_NAMESPACE);
+}
+
+const offerEvent = z
+  .strictObject({
+    version: z.literal(1).default(1),
+    type: z.enum(EVENT_TYPES),
+    source: z.enum(SOURCES),
+    source_offer_id: text(1, 255).refine((value) => value === value.trim(), {
+      message: "Source identity cannot have surrounding whitespace",
+    }),
+    offer: offerDetails,
+    event_id: z.uuid().optional(),
+    observed_at: awareDate.optional(),
+  })
+  .transform((event) => ({
+    ...event,
+    event_id: event.event_id ?? stableEventId(event),
+    observed_at: event.observed_at ?? new Date(),
+  }));
+
+/** The fields a caller passes to `createOfferEvent`. `event_id` and `observed_at` are optional. */
+export type OfferEventInput = z.input<typeof offerEvent>;
+export type OfferEvent = z.output<typeof offerEvent>;
+
+/** Validate `input` and fill the derived event ID and the observation time. Throws a ZodError. */
+export function createOfferEvent(input: OfferEventInput): OfferEvent {
+  return offerEvent.parse(input);
+}
+
+/** Parse and validate one published message. Throws on invalid JSON or an invalid event. */
+export function parseOfferEvent(data: string | Uint8Array): OfferEvent {
+  const json = typeof data === "string" ? data : new TextDecoder().decode(data);
+  return offerEvent.parse(JSON.parse(json));
+}
+
+/** The event as a plain JSON object, as it is published and stored in the databases. */
+export function toPayload(event: OfferEvent) {
+  return {
+    version: event.version,
+    type: event.type,
+    source: event.source,
+    source_offer_id: event.source_offer_id,
+    offer: JSON.parse(offerJson(event.offer)) as OfferDetails,
+    event_id: event.event_id,
+    observed_at: event.observed_at.toISOString(),
+  };
+}
+
+export type OfferPayload = ReturnType<typeof toPayload>;
+
+/** The message body that collectors publish. */
+export function serializeOfferEvent(event: OfferEvent): string {
+  return JSON.stringify(toPayload(event));
+}

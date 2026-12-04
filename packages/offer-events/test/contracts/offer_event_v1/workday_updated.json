@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "type": "updated",
+  "source": "workday",
+  "source_offer_id": "example/Careers/Data-Engineer_R1",
+  "offer": {
+    "title": "Senior Data Engineer",
+    "organization": "Example",
+    "country": "FR",
+    "city": "Paris",
+    "url": "https://example.wd1.myworkdayjobs.com/Careers/job/Paris/Data-Engineer_R1",
+    "fields": [
+      {
+        "name": "Contrat",
+        "value": "Full time",
+        "inline": true
+      }
+    ]
+  },
+  "event_id": "5cbab57f-dbd3-5f12-9850-d72b96abdc39",
+  "observed_at": "2026-11-04T09:30:00Z"
+}

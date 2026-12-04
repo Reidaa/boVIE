@@ -19,7 +19,7 @@ headers:
 method: POST
 name: ""
 sortPriority: -1783382601123.0
-url: https://civiweb-api-prd.azurewebsites.net/api/Offers/repository/geographic-zones/countries
+url: https://api-mon-vie-via.businessfrance.fr/api/Offers/repository/geographic-zones/countries
 urlParameters: []
 settingSendCookies:
   enabled: false

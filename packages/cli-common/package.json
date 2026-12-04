@@ -1,0 +1,19 @@
+{
+  "name": "@bovie/cli-common",
+  "version": "0.5.0",
+  "private": true,
+  "description": ".env loading and log setup for app entrypoints",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./shutdown": "./src/shutdown.ts"
+  },
+  "scripts": {
+    "check": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "pino": "10.4.0",
+    "commander": "15.1.0"
+  }
+}

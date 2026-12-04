@@ -1,11 +1,9 @@
 .git
-.venv
 .env
 .env.*
 yaak
-dist
-__pycache__
-.pytest_cache
 node_modules
+**/node_modules
 .turbo
 **/dist
+**/test
