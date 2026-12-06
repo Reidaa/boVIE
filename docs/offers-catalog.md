@@ -27,7 +27,7 @@ user. It owns duplicate removal. The webapp calls it synchronously. Discord deli
 | 2 | Accounts, saved searches, alerts | None in the MVP. The webapp is anonymous and read-only. | Discord already gives alerts. With no user data, the catalog stays a separate service from a future bot. |
 | 3 | Same offer on two sources | Merge only on an exact match of normalized company, title, country and city, across different sources. Show one listing with one "Apply on" link per source. Never merge fuzzy matches. | A wrong merge hides a real offer. A missed merge only shows a duplicate. |
 | 4 | `updated` and `closed` | `updated` replaces the stored details. `closed` hides the offer from the list. Its detail page stays and shows "No longer accepting applications". Ignore events older than the stored `observed_at`. | LinkedIn and Indeed keep closed pages so shared links work. Google requires closed offers out of search results. |
-| 5 | Stack, hosting, public API | Catalog: Python, FastAPI, PostgreSQL, two processes (`catalog-intake`, `catalog-api`) like `discord-intake` and `discord-sender`. Webapp: server-rendered Astro on Node, a separate Railway service. Only the webapp is public. The API stays on the private network. | It reuses the existing libraries and patterns. A private API needs no auth, CORS or rate limits. Server-rendered pages work without JavaScript, and a filter is a shareable URL. |
+| 5 | Stack, hosting, public API | Catalog: Python, FastAPI, PostgreSQL, two processes (`catalog-intake`, `catalog-api`), the pattern that `discord-intake` and `discord-sender` used before they merged. Webapp: server-rendered Astro on Node, a separate Railway service. Only the webapp is public. The API stays on the private network. | It reuses the existing libraries and patterns. A private API needs no auth, CORS or rate limits. Server-rendered pages work without JavaScript, and a filter is a shareable URL. |
 
 ## Webapp layout
 
@@ -74,7 +74,7 @@ A later layer can add a manual "not a duplicate" override if a wrong merge happe
 Each layer works end to end before the next starts.
 
 1. `catalog-intake` waits for the `OFFERS` stream and creates its own durable consumer, like
-   `discord-intake` after #66. It consumes from the start of the stream, upserts offers and
+   `discord-notifier`. It consumes from the start of the stream, upserts offers and
    acknowledges after the commit. `nats.conf` gets its user, which may publish
    `$JS.API.CONSUMER.INFO.OFFERS.catalog-intake`, `$JS.API.CONSUMER.CREATE.OFFERS.catalog-intake`,
    `$JS.API.CONSUMER.MSG.NEXT.OFFERS.catalog-intake` and `$JS.ACK.OFFERS.catalog-intake.>`, and

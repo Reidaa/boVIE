@@ -45,7 +45,7 @@ verify-packages:
 	{{TURBO}} verify:packages
 
 workers:
-	docker compose --profile workers up --build -d discord-intake discord-sender
+	docker compose --profile workers up --build -d discord-notifier
 
 down:
 	docker compose down

@@ -263,7 +263,7 @@ importers:
         specifier: workspace:*
         version: link:../../packages/test-support
 
-  apps/discord-intake:
+  apps/discord-notifier:
     dependencies:
       '@bovie/cli-common':
         specifier: workspace:*
@@ -293,31 +293,6 @@ importers:
       '@bovie/test-support':
         specifier: workspace:*
         version: link:../../packages/test-support
-
-  apps/discord-sender:
-    dependencies:
-      '@bovie/cli-common':
-        specifier: workspace:*
-        version: link:../../packages/cli-common
-      '@bovie/discord-store':
-        specifier: workspace:*
-        version: link:../../packages/discord-store
-      '@bovie/offer-events':
-        specifier: workspace:*
-        version: link:../../packages/offer-events
-      '@bovie/postgres-common':
-        specifier: workspace:*
-        version: link:../../packages/postgres-common
-      commander:
-        specifier: 15.1.0
-        version: 15.1.0
-    devDependencies:
-      '@bovie/test-support':
-        specifier: workspace:*
-        version: link:../../packages/test-support
-      drizzle-orm:
-        specifier: 0.45.4
-        version: 0.45.4(postgres@4.2.0)
 
   packages/cli-common:
     dependencies:
@@ -440,12 +415,9 @@ importers:
       '@bovie/collector-workday':
         specifier: workspace:*
         version: link:../apps/collector-workday
-      '@bovie/discord-intake':
+      '@bovie/discord-notifier':
         specifier: workspace:*
-        version: link:../apps/discord-intake
-      '@bovie/discord-sender':
-        specifier: workspace:*
-        version: link:../apps/discord-sender
+        version: link:../apps/discord-notifier
       '@bovie/discord-store':
         specifier: workspace:*
         version: link:../packages/discord-store
