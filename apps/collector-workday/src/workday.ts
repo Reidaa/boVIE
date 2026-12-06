@@ -8,7 +8,14 @@ import { createHash } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { logger } from "@bovie/cli-common";
 import { recordPage, requireRecentResults, SourceSilent, seen } from "@bovie/collector-store";
-import { createOfferEvent, type DisplayField, type OfferEvent, truncate } from "@bovie/offer-events";
+import {
+  cleanCity,
+  countryName,
+  createOfferEvent,
+  type DisplayField,
+  type OfferEvent,
+  truncate,
+} from "@bovie/offer-events";
 import type { Database } from "@bovie/postgres-common";
 import { ZodError, z } from "zod";
 import {
@@ -93,8 +100,27 @@ export function loadBoards(text: string): Board[] {
   return boards;
 }
 
+const ENGLISH_COUNTRY_NAMES = new Intl.DisplayNames(["en"], { type: "region" });
+
+/**
+ * The city of a Workday `location`. Boards add the country and the region in their own order
+ * ("US, CA, Santa Clara", "Israel, Yokneam", "Seattle, WA"), so the parts that name the
+ * country `code` or are a two-letter region code are dropped. Longer abbreviations ("NYC") stay.
+ */
+function locationCity(location: string | null, code: string): string {
+  const countryNames = code
+    ? new Set([code, ENGLISH_COUNTRY_NAMES.of(code), countryName(code)].map((name) => name?.toLowerCase()))
+    : new Set<string>();
+  const parts = (location ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part && !countryNames.has(part.toLowerCase()) && !/^[A-Z]{2}$/.test(part));
+  return cleanCity(parts.join(", "));
+}
+
 /** The discovery event of the job at `externalPath` on `board`. */
 export function normalize(board: Board, externalPath: string, job: JobDetail): OfferEvent {
+  const country = job.jobRequisitionLocation?.country?.alpha2Code ?? "";
   const fields: Pick<DisplayField, "name" | "value">[] = [
     { name: "Entreprise", value: truncate(board.company, 1024) },
     {
@@ -102,6 +128,9 @@ export function normalize(board: Board, externalPath: string, job: JobDetail): O
       value: truncate([job.location, ...job.additionalLocations].filter(Boolean).join(", "), 1024) || "N/A",
     },
   ];
+  if (country) {
+    fields.push({ name: "Pays", value: countryName(country) });
+  }
   for (const [name, value] of [
     ["Publié le", job.startDate],
     ["Contrat", job.timeType],
@@ -119,8 +148,8 @@ export function normalize(board: Board, externalPath: string, job: JobDetail): O
     offer: {
       title: truncate(job.title.trim(), 256),
       organization: board.company,
-      country: job.jobRequisitionLocation?.country?.alpha2Code || "N/A",
-      city: job.location || "N/A",
+      country,
+      city: locationCity(job.location, country),
       url: `${board.origin}/${board.site}${externalPath}`,
       fields,
     },

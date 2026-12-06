@@ -9,6 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
+  countryName,
   createOfferEvent,
   type OfferEventInput,
   parseOfferEvent,
@@ -101,6 +102,40 @@ test("URLs are stored in normal form", () => {
   expect(event("ABC", { offer: { ...event().offer, url: "https://Example.com" } }).offer.url).toBe(
     "https://example.com/",
   );
+});
+
+function withPlace(place: { country?: string; city?: string }) {
+  return event("ABC", { offer: { ...event().offer, ...place } }).offer;
+}
+
+test.each([
+  ["FR", "FR"],
+  [" fr ", "FR"],
+  // Business France names, which messages sent before ISO codes still carry.
+  ["CANADA", "CA"],
+  ["ETATS-UNIS", "US"],
+  ["TCHEQUIE / REPUBLIQUE TCHEQUE", "CZ"],
+  ["États-Unis", "US"],
+  ["N/A", ""],
+  ["", ""],
+  ["Atlantis", ""],
+])("country %j is stored as %j", (country, code) => {
+  expect(withPlace({ country }).country).toBe(code);
+});
+
+test.each([
+  ["Vélizy-Villacoublay", "Vélizy-Villacoublay"],
+  ["  Saint   Julian ", "Saint Julian"],
+  ["NYC", "NYC"],
+  ["N/A", ""],
+])("city %j is stored as %j", (city, cleaned) => {
+  expect(withPlace({ city }).city).toBe(cleaned);
+});
+
+test("country names are in French", () => {
+  expect(countryName("ES")).toBe("Espagne");
+  expect(countryName("US")).toBe("États-Unis");
+  expect(countryName("")).toBe("");
 });
 
 test("truncation counts characters like the limits", () => {

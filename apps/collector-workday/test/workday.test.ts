@@ -49,6 +49,7 @@ test("detail normalization", () => {
   expect(Object.fromEntries(event.offer.fields.map((field) => [field.name, field.value]))).toEqual({
     Entreprise: "Example",
     Lieu: "Paris, Lyon",
+    Pays: "France",
     "Publié le": "2026-10-27",
     Contrat: "Full time",
     "Date limite": "2026-11-05",
@@ -59,8 +60,25 @@ test("detail normalization", () => {
 test("detail normalization without optional fields", () => {
   const job = jobDetailSchema.parse({ title: "Engineer", jobPostingId: "Engineer_R2", posted: true });
   const event = normalize(board(), "/job/x/Engineer_R2", job);
-  expect([event.offer.country, event.offer.city]).toEqual(["N/A", "N/A"]);
+  expect([event.offer.country, event.offer.city]).toEqual(["", ""]);
   expect(event.offer.fields.map((field) => field.name)).toEqual(["Entreprise", "Lieu"]);
+});
+
+test.each([
+  ["US, CA, Santa Clara", "US", "Santa Clara"],
+  ["Israel, Yokneam", "IL", "Yokneam"],
+  ["Seattle, WA", "US", "Seattle"],
+  ["US, Remote", "US", "Remote"],
+  ["Mill Bay - Squl’ew'", "CA", "Mill Bay - Squl’ew'"],
+  ["München", "DE", "München"],
+  ["NYC", "US", "NYC"],
+])("the city of location %j drops its country and region", (location, country, city) => {
+  const job = jobDetailSchema.parse({
+    ...detail("Engineer_R3").jobPostingInfo,
+    location,
+    jobRequisitionLocation: { country: { alpha2Code: country } },
+  });
+  expect(normalize(board(), "/job/x/Engineer_R3", job).offer.city).toBe(city);
 });
 
 test("pagination stops at limit and total", async () => {

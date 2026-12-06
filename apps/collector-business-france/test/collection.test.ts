@@ -2,7 +2,8 @@ import { checkpoints, MAX_SILENCE_MS, offers, SourceSilent } from "@bovie/collec
 import { upgrade } from "@bovie/collector-store/migrations";
 import type { OfferEvent } from "@bovie/offer-events";
 import { describeWithPostgres, testDatabases } from "@bovie/test-support";
-import { expect, test } from "vitest";
+import { logger } from "@bovie/cli-common";
+import { expect, test, vi } from "vitest";
 import { collect, normalize } from "../src/collection.ts";
 import type { Job } from "../src/job.ts";
 import { searchParameters } from "../src/search.ts";
@@ -12,7 +13,7 @@ function job(identity: number): Job {
     id: identity,
     missionTitle: "Engineer",
     organizationName: "Example",
-    countryName: "Canada",
+    countryId: "CA",
     cityName: "Montreal",
     cityAffectation: "Montreal",
     missionStartDate: "2026-06-01",
@@ -114,8 +115,36 @@ describeWithPostgres("collection", () => {
 test("business france preserves display fields", () => {
   const event = normalize(job(1));
   expect(event.source_offer_id).toBe("1");
-  expect(event.offer.country).toBe("Canada");
+  expect(event.offer.country).toBe("CA");
   expect(event.offer.fields).toHaveLength(14);
+});
+
+test("business france sends the country code and the city without its region", () => {
+  const event = normalize({ ...job(1), countryId: "US", cityName: "DALLAS          -TX-" });
+  expect(event.offer.country).toBe("US");
+  expect(event.offer.city).toBe("Dallas");
+  const fields = Object.fromEntries(event.offer.fields.map((field) => [field.name, field.value]));
+  expect(fields[":world_map: Pays"]).toBe("États-Unis");
+  expect(fields[":cityscape: Ville"]).toBe("Dallas");
+});
+
+test.each([
+  ["MONTREAL -QC", "Montreal"],
+  ["FREIBURG IM BREISGAU", "Freiburg Im Breisgau"],
+  ["WATERMAEL-BOITSFORT", "Watermael-Boitsfort"],
+  ["L'AQUILA", "L'Aquila"],
+  ["SAINT-JEAN-D’ANGELY", "Saint-Jean-D’Angely"],
+  ["Sulz am neckar", "Sulz am neckar"],
+])("business france city %j is sent as %j", (cityName, city) => {
+  expect(normalize({ ...job(1), cityName }).offer.city).toBe(city);
+});
+
+test.each([null, "", "XX"])("business france warns about the unknown country %j", (countryId) => {
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  const event = normalize({ ...job(1), countryId });
+  expect(event.offer.country).toBe("");
+  expect(warn).toHaveBeenCalledOnce();
+  warn.mockRestore();
 });
 
 test("business france long display values are truncated", () => {

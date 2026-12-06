@@ -12,7 +12,7 @@ function job(changes: Partial<Job> = {}): Job {
     missionDuration: 12,
     activitySectorN1: "Tech",
     organizationName: "Example Corp",
-    countryName: "Canada",
+    countryId: "CA",
     cityName: "Montreal",
     cityAffectation: "Montreal",
     indemnite: 2500,

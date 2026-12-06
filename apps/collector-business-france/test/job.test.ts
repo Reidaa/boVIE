@@ -25,7 +25,7 @@ test("job ignores fields the collector does not read", () => {
     id: 1,
     missionTitle: "Engineer",
     organizationName: "Example",
-    countryName: "Canada",
+    countryId: "CA",
     cityName: "Montreal",
     cityAffectation: "Montreal",
     missionStartDate: "2026-06-01",

@@ -2,7 +2,7 @@
  * Lookups in the Business France country list. The CLI and `config.ts` use them to turn
  * country and zone names into the country IDs that a search sends.
  */
-import { COUNTRIES } from "./country-data.ts";
+import { COUNTRIES } from "@bovie/offer-events";
 
 /** The IDs of the countries in geographic zone `zoneId`. */
 export function getCountriesIdByGeographicZone(zoneId: number | string): string[] {

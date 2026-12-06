@@ -8,6 +8,9 @@
 import { createHash } from "node:crypto";
 import { v5 as uuidv5 } from "uuid";
 import { z } from "zod";
+import { COUNTRIES } from "./country-data.ts";
+
+export { COUNTRIES, type Country } from "./country-data.ts";
 
 export const EVENT_TYPES = ["discovered", "updated", "closed"] as const;
 export const SOURCES = ["business_france", "workday"] as const;
@@ -55,6 +58,47 @@ const awareDate = z.union([
   z.iso.datetime({ offset: true, local: false }).transform((value) => new Date(value)),
 ]);
 
+/** Upper case without accents or punctuation, so "États-Unis" and "ETATS-UNIS" compare equal. */
+function foldName(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toUpperCase()
+    .replace(/[^A-Z]+/g, " ")
+    .trim();
+}
+
+const CODES_BY_NAME = new Map(COUNTRIES.map((country) => [foldName(country.countryNameEn), country.countryId]));
+
+/**
+ * The ISO 3166-1 alpha-2 code of `value`, or "" when it names no known country. `value` is a
+ * code in any case, or a Business France country name: messages sent before collectors sent
+ * codes still carry those names.
+ */
+function countryCode(value: string): string {
+  const trimmed = value.trim();
+  if (/^[A-Za-z]{2}$/.test(trimmed)) {
+    return trimmed.toUpperCase();
+  }
+  return CODES_BY_NAME.get(foldName(trimmed)) ?? "";
+}
+
+const FRENCH_COUNTRY_NAMES = new Intl.DisplayNames(["fr"], { type: "region" });
+
+/** The French name of the country with ISO code `code`, for display; "" for an unknown country. */
+export function countryName(code: string): string {
+  return code ? (FRENCH_COUNTRY_NAMES.of(code) ?? code) : "";
+}
+
+/**
+ * `value` with its spaces collapsed. "N/A" becomes "", the value for an unknown city. The schema
+ * applies it to `city`; collectors also use it for the city in their display fields.
+ */
+export function cleanCity(value: string): string {
+  const city = value.replace(/\s+/g, " ").trim();
+  return city === "N/A" ? "" : city;
+}
+
 const displayField = z.object({
   name: text(1, 256),
   value: text(1, 1024),
@@ -64,8 +108,10 @@ const displayField = z.object({
 const offerDetails = z.object({
   title: text(1, 256),
   organization: z.string(),
-  country: z.string(),
-  city: z.string(),
+  /** An ISO 3166-1 alpha-2 code, or "" when the source names no known country. */
+  country: z.string().transform(countryCode),
+  /** The city name, or "" when the source gives none. */
+  city: z.string().transform(cleanCity),
   url: httpUrl,
   fields: z.array(displayField).max(25).default([]),
 });

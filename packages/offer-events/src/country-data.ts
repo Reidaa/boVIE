@@ -1,5 +1,7 @@
 /**
  * The Business France countries and their geographic zones, as the API returned them.
+ * `countryId` is the ISO 3166-1 alpha-2 code. The Business France collector uses the table to
+ * build searches; the OfferEvent schema uses it to read the country names of older messages.
  * Source: POST https://api-mon-vie-via.businessfrance.fr/api/Offers/repository/geographic-zones/countries
  * with the body [1, 2, 3, 4, 5, 6, 7, 8].
  */
