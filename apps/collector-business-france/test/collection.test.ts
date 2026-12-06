@@ -1,8 +1,8 @@
+import { logger } from "@bovie/cli-common";
 import { checkpoints, MAX_SILENCE_MS, offers, SourceSilent } from "@bovie/collector-store";
 import { upgrade } from "@bovie/collector-store/migrations";
 import type { OfferEvent } from "@bovie/offer-events";
 import { describeWithPostgres, testDatabases } from "@bovie/test-support";
-import { logger } from "@bovie/cli-common";
 import { expect, test, vi } from "vitest";
 import { collect, normalize } from "../src/collection.ts";
 import type { Job } from "../src/job.ts";
