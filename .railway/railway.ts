@@ -88,7 +88,7 @@ export default defineRailway((ctx) => {
       NATS_SETUP_PASSWORD: preserve(),
       NATS_COLLECTOR_BUSINESS_FRANCE_PASSWORD: preserve(),
       NATS_COLLECTOR_WORKDAY_PASSWORD: preserve(),
-      NATS_DISCORD_INTAKE_PASSWORD: preserve(),
+      NATS_DISCORD_NOTIFIER_PASSWORD: preserve(),
     },
   });
 
@@ -138,16 +138,15 @@ export default defineRailway((ctx) => {
     },
   );
 
-  const discordIntake = appService(source, "discord-intake", {
+  // DISCORD_WEBHOOK_URL is sealed, so PR environments do not receive it; the notifier then exits.
+  const discordNotifier = appService(source, "discord-notifier", {
     preDeploy: "discord-store-migrate --wait-timeout 180",
     deploy: { restartPolicyMaxRetries: 100 },
-    env: { DATABASE_URL: databaseUrl("discord"), ...natsEnv("discord-intake", "NATS_DISCORD_INTAKE_PASSWORD") },
-  });
-  // DISCORD_WEBHOOK_URL is sealed, so PR environments do not receive it. The sender has no
-  // migration: discord-intake's migration creates the shared `discord` database.
-  const discordSender = appService(source, "discord-sender", {
-    deploy: { restartPolicyMaxRetries: 100 },
-    env: { DATABASE_URL: databaseUrl("discord"), DISCORD_WEBHOOK_URL: preserve() },
+    env: {
+      DATABASE_URL: databaseUrl("discord"),
+      DISCORD_WEBHOOK_URL: preserve(),
+      ...natsEnv("discord-notifier", "NATS_DISCORD_NOTIFIER_PASSWORD"),
+    },
   });
 
   return project("boVIE", {
@@ -155,6 +154,6 @@ export default defineRailway((ctx) => {
     // types (railway 3.16.0) do not declare it yet.
     // @ts-expect-error
     variables: { managed: true },
-    resources: [server, jetStream, nats, businessFrance, workday, discordIntake, discordSender],
+    resources: [server, jetStream, nats, businessFrance, workday, discordNotifier],
   });
 });

@@ -1,46 +1,45 @@
 /**
- * Discord database: the inbox of received events and the queued messages (`deliveries`).
+ * Discord database: the inbox of received events and their delivery state.
  *
- * discord-intake calls `accept` for each event. discord-sender works through `deliveries`
- * with the queue functions of `@bovie/postgres-common/queue`.
+ * discord-notifier calls `record` for each stream message. When it returns true, the notifier
+ * posts the offer to Discord, then calls `markDelivered`, then acknowledges the message.
  */
 
 import { type OfferEvent, type OfferPayload, toPayload } from "@bovie/offer-events";
 import type { Database } from "@bovie/postgres-common";
 import { eq } from "drizzle-orm";
-import { deliveries, inbox } from "./schema.ts";
+import { inbox } from "./schema.ts";
 
-export { deliveries, inbox } from "./schema.ts";
+export { inbox } from "./schema.ts";
 
 function identity(payload: Pick<OfferPayload, "source" | "source_offer_id" | "type">): string {
   return JSON.stringify([payload.source, payload.source_offer_id, payload.type]);
 }
 
 /**
- * Store the event once and queue a Discord delivery for new discoveries. Returns whether it
- * queued a delivery.
+ * Store the event once. Returns whether a Discord message is due: the event is a discovery
+ * that Discord has not saved yet.
  *
  * A republished event keeps its ID but can carry a later observed_at, so duplicates are
  * matched on the offer identity, not on the whole payload.
  */
-export async function accept(db: Database, event: OfferEvent): Promise<boolean> {
+export async function record(db: Database, event: OfferEvent): Promise<boolean> {
   const payload = toPayload(event);
-  return db.transaction(async (tx) => {
-    await tx
-      .insert(inbox)
-      .values({ eventId: event.event_id, payload, receivedAt: new Date() })
-      .onConflictDoNothing({ target: inbox.eventId });
-    const [saved] = await tx.select({ payload: inbox.payload }).from(inbox).where(eq(inbox.eventId, event.event_id));
-    if (saved === undefined || identity(saved.payload) !== identity(event)) {
-      throw new Error("Event ID already belongs to a different offer");
-    }
-    if (event.type !== "discovered") {
-      return false;
-    }
-    if ((await tx.$count(deliveries, eq(deliveries.eventId, event.event_id))) > 0) {
-      return false;
-    }
-    await tx.insert(deliveries).values({ eventId: event.event_id, payload, attempts: 0, availableAt: new Date() });
-    return true;
-  });
+  await db
+    .insert(inbox)
+    .values({ eventId: event.event_id, payload, receivedAt: new Date() })
+    .onConflictDoNothing({ target: inbox.eventId });
+  const [saved] = await db
+    .select({ payload: inbox.payload, deliveredAt: inbox.deliveredAt })
+    .from(inbox)
+    .where(eq(inbox.eventId, event.event_id));
+  if (saved === undefined || identity(saved.payload) !== identity(event)) {
+    throw new Error("Event ID already belongs to a different offer");
+  }
+  return event.type === "discovered" && saved.deliveredAt === null;
+}
+
+/** Record that Discord saved the message of event `eventId`. */
+export async function markDelivered(db: Database, eventId: string): Promise<void> {
+  await db.update(inbox).set({ deliveredAt: new Date() }).where(eq(inbox.eventId, eventId));
 }

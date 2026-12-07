@@ -24,8 +24,8 @@ Facts that limit the answers:
 ## Decision
 
 We will build the catalog as two processes that share the `catalog` database: `catalog-intake`
-reads `OFFERS`, and `catalog-api` serves HTTP. This is the pattern of `discord-intake` and
-`discord-sender`. The webapp is a separate service with server-rendered Astro pages.
+reads `OFFERS`, and `catalog-api` serves HTTP. This was the pattern of `discord-intake` and
+`discord-sender`, which later merged into `discord-notifier`. The webapp is a separate service with server-rendered Astro pages.
 
 We will follow these rules:
 

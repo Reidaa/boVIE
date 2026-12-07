@@ -1,7 +1,7 @@
 {
   "name": "bovie",
   "private": true,
-  "packageManager": "pnpm@12.18.0",
+  "packageManager": "pnpm@12.26.0",
   "type": "module",
   "engines": {
     "node": ">=26"
@@ -16,11 +16,11 @@
     "verify": "turbo run lint format:check check test verify:packages"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
-    "@j178/prek": "0.5.12",
+    "@biomejs/biome": "2.6.10",
+    "@j178/prek": "0.6.0",
     "@types/node": "26.6.11",
-    "railway": "3.16.0",
-    "turbo": "2.11.10",
+    "railway": "3.20.3",
+    "turbo": "2.11.13",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }

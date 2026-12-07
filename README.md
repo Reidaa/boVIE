@@ -34,32 +34,30 @@ import other services. Tests enforce declared imports and run each service's bun
 | --- | --- | --- | --- |
 | `collector-business-france` | Collect Business France VIE/VIA offers and publish the new ones | `collector_business_france` | Publish `offers.business_france.v1`; create `OFFERS` if missing |
 | `collector-workday` | Collect jobs from the configured Workday career sites and publish the new ones | `collector_workday` | Publish `offers.workday.v1`; create `OFFERS` if missing |
-| `discord-intake` | Read offers from NATS and queue a Discord message for each new one | `discord` | Consume `OFFERS/discord-intake`; create it if missing |
-| `discord-sender` | Post queued messages to the Discord webhook | `discord` | None |
+| `discord-notifier` | Read offers from NATS and post each new one to the Discord webhook | `discord` | Consume `OFFERS/discord-intake`; create it if missing |
 
 Collectors run on schedules and publish new offers to NATS themselves. Each collector
 receives only its own broker credentials. With Compose, it also receives only its own database
-credentials. On Railway, all apps log in to PostgreSQL as its superuser; [ADR 0001](docs/adr/0001-service-based-services-with-one-offer-stream.md) explains why. `discord-intake` and
-`discord-sender` run continuously.
+credentials. On Railway, all apps log in to PostgreSQL as its superuser; [ADR 0001](docs/adr/0001-service-based-services-with-one-offer-stream.md) explains why. `discord-notifier` runs continuously.
 
 A new broker needs no setup step. The first collector run creates the `OFFERS` stream.
-`discord-intake` waits for the stream, then creates its own consumer. Afterwards,
-`discord-intake` can update its own consumer but cannot delete it. No service can change
+`discord-notifier` waits for the stream, then creates its own consumer. Afterwards,
+`discord-notifier` can update its own consumer but cannot delete it. No service can change
 or delete the stream.
 
 | Library in `packages/` | Contents |
 | --- | --- |
 | `offer-events` | The `OfferEvent` schema every app exchanges |
 | `collector-store` | Collector database schema, page recording, `collector-store-migrate` |
-| `discord-store` | Discord database schema (inbox and queued messages), `discord-store-migrate` |
+| `discord-store` | Discord database schema (inbox and delivery state), `discord-store-migrate` |
 | `nats-client` | NATS connection, stream and consumer names, stream settings and creation, the collectors' publisher |
-| `postgres-common` | PostgreSQL connections (Drizzle), queue leases, migration runner |
+| `postgres-common` | PostgreSQL connections (Drizzle), migration runner |
 | `cli-common` | `.env` loading, Click-style environment options, JSON logs, clean stops on SIGTERM |
 | `test-support` | Test fixtures: disposable PostgreSQL databases and sample events |
 
 Libraries never depend on an app. Each collector owns its offers and scan
 checkpoints in its own database; the offers table records what it has already
-published. `discord-intake` and `discord-sender` share the `discord` database.
+published. `discord-notifier` owns the `discord` database.
 With the Compose accounts, they cannot access collector databases. Collectors can run on different hosts.
 
 [ADR 0001](docs/adr/0001-service-based-services-with-one-offer-stream.md) records why
@@ -164,10 +162,10 @@ that disappear or move outside the configured scan window cannot be guaranteed.
 
 ## Discord
 
-With `DISCORD_WEBHOOK_URL` set, start the independent background processes:
+With `DISCORD_WEBHOOK_URL` set, start the background process:
 
 ```sh
-docker compose --profile workers up -d discord-intake discord-sender
+docker compose --profile workers up -d discord-notifier
 ```
 
 This starts posting to the configured real webhook. Collectors remain separate:
@@ -178,19 +176,18 @@ docker compose --profile workers run --rm collector-workday
 ```
 
 Collectors outside Compose also need `NATS_URL`, `NATS_USER`, and `NATS_PASSWORD`
-for their own broker account. For the background processes, set
-`DATABASE_URL` and the broker variables for the relevant owner, then use:
+for their own broker account. For `discord-notifier`, set `DATABASE_URL`,
+`DISCORD_WEBHOOK_URL`, and the `discord-notifier` broker variables, then use:
 
 ```sh
-pnpm --filter @bovie/discord-intake start
-pnpm --filter @bovie/discord-sender start
+pnpm --filter @bovie/discord-notifier start
 ```
 
-`discord-sender` only needs `discord` database credentials and `DISCORD_WEBHOOK_URL`.
-`--once` drains currently eligible work and exits; future retries still need another
-invocation. Without it, these commands poll continuously. On SIGTERM or SIGINT, they finish
-the current message or delivery, close their connections and exit. With `--once`,
-`discord-intake` exits when the stream does not exist yet.
+Without `DISCORD_WEBHOOK_URL`, `discord-notifier` logs a warning and exits; offers stay in the stream.
+`--once` drains the currently available messages and exits; future retries still need another
+invocation. Without it, the command reads continuously. On SIGTERM or SIGINT, it finishes
+the current message, closes its connections and exits. With `--once`,
+`discord-notifier` exits when the stream does not exist yet.
 
 Services only create missing NATS objects. To change the stream's limits, an operator
 uses the `nats-setup` administrator account, for example with the `nats` CLI in the
@@ -214,8 +211,10 @@ Then change `STREAM_CONFIG` in `packages/nats-client` to match, so new brokers g
 - `event_id` is derived from the source, offer ID, and type (plus the content hash
   for updates). A republished event keeps its ID and `Nats-Msg-Id`. The Discord
   inbox drops it even after the broker's two-minute deduplication window.
-- `discord-intake` commits its inbox and pending delivery in one transaction, then
-  acknowledges NATS. Lost acknowledgments cause safe redelivery. Invalid events
+- For each message, `discord-notifier` records the event in its inbox, posts it to
+  Discord when it is a new discovery, records the post, and only then acknowledges
+  NATS. Lost acknowledgments cause safe redelivery: the inbox shows the post was
+  done. Failed posts and invalid events
   are logged without their payload and retried, so operators can investigate
   without silently discarding them. Each retry of a failing message waits twice
   as long as the previous one, from 30 seconds up to one hour. The log names the
@@ -228,14 +227,13 @@ Then change `STREAM_CONFIG` in `packages/nats-client` to match, so new brokers g
   events. `OfferEvent` rejects unknown top-level fields, so a new field also needs
   its consumers deployed before the collectors. Otherwise the old consumer retries
   the new events until it is updated.
-- Delivery claims last 120 seconds. Transactions release locks before
-  network calls; expired claims can be reclaimed. Completion and retry updates
-  check the claim token and its unexpired lease. Database time governs leases.
-- Failed work backs off from 10 seconds to one hour. HTTP delivery times out after
-  15 seconds per network operation; NATS publish/ack waits are 10 seconds.
-  A worker crash leaves pending work recoverable after its lease expires.
+- On HTTP 429, `discord-notifier` schedules the message after Discord's `Retry-After`
+  and waits that long before it reads the next message.
+- JetStream redelivers a message that is not acknowledged within 120 seconds, so a
+  crashed notifier loses no offer. HTTP delivery times out after 15 seconds per
+  network operation; NATS publish/ack waits are 10 seconds.
 - Discord delivery is **at least once**. A crash after Discord accepts a message
-  but before PostgreSQL records success can cause a duplicate. Exactly-once external
+  but before PostgreSQL records the post can cause a duplicate. Exactly-once external
   delivery is not guaranteed.
 - The local `OFFERS` stream uses file storage and limits retention. Messages stay
   after consumers acknowledge them, so more consumers can be added and a new
@@ -244,12 +242,11 @@ Then change `STREAM_CONFIG` in `packages/nats-client` to match, so new brokers g
   next run retries. The single local NATS server is not highly available;
   production resilience needs a managed/replicated deployment and tested backups.
 
-Inspect `deliveries` in the `discord` database: `completed_at IS NULL` identifies pending work;
-`attempts`, `available_at`, and `lease_until` show retry progress. Fix the failing
-dependency and leave workers running. Do not manually mark messages delivered.
-Use JetStream consumer statistics to inspect pending/redelivered messages.
-Completed rows and inbox deduplication records are retained; plan storage and
-retention before deleting history. Back up all databases and the broker volume.
+Use JetStream consumer statistics of `OFFERS/discord-intake` to inspect pending and
+redelivered messages. In the `discord` database, an `inbox` discovery with
+`delivered_at IS NULL` was not posted yet. Fix the failing dependency and leave the
+notifier running. Do not manually mark messages delivered. Inbox rows are retained;
+plan storage and retention before deleting history. Back up all databases and the broker volume.
 
 ## Deployment and validation
 

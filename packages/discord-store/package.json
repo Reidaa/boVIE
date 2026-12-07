@@ -2,7 +2,7 @@
   "name": "@bovie/discord-store",
   "version": "0.5.0",
   "private": true,
-  "description": "Discord database schema (inbox and queued messages), discord-store-migrate",
+  "description": "Discord database schema (inbox and delivery state), discord-store-migrate",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
