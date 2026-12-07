@@ -81,6 +81,62 @@ test.each([
   expect(normalize(board(), "/job/x/Engineer_R3", job).offer.city).toBe(city);
 });
 
+test.each([
+  {
+    location: "France, Remote",
+    additional: ["Spain, Remote"],
+    country: "FR",
+    locations: [
+      { country: "FR", city: "Remote" },
+      { country: "ES", city: "Remote" },
+    ],
+    countries: "France, Espagne",
+  },
+  {
+    // A location without a country name is in the primary location's country.
+    location: "Atlanta, GA",
+    additional: ["Nashville, TN"],
+    country: "US",
+    locations: [
+      { country: "US", city: "Atlanta" },
+      { country: "US", city: "Nashville" },
+    ],
+    countries: "États-Unis",
+  },
+  {
+    location: "US, CA, Santa Clara",
+    additional: ["US, MA, Westford", "Israel, Tel Aviv"],
+    country: "US",
+    locations: [
+      { country: "US", city: "Santa Clara" },
+      { country: "US", city: "Westford" },
+      { country: "IL", city: "Tel Aviv" },
+    ],
+    countries: "États-Unis, Israël",
+  },
+  {
+    // Two remote locations in one country are one place.
+    location: "US, CA, Remote",
+    additional: ["US, WA, Remote"],
+    country: "US",
+    locations: [{ country: "US", city: "Remote" }],
+    countries: "États-Unis",
+  },
+])(
+  "a job in $location and $additional has its own country for each place",
+  ({ location, additional, country, locations, countries }) => {
+    const job = jobDetailSchema.parse({
+      ...detail("Engineer_R4").jobPostingInfo,
+      location,
+      additionalLocations: additional,
+      jobRequisitionLocation: { country: { alpha2Code: country } },
+    });
+    const offer = normalize(board(), "/job/x/Engineer_R4", job).offer;
+    expect(offer.locations).toEqual(locations);
+    expect(offer.fields.find((field) => field.name === "Pays")?.value).toBe(countries);
+  },
+);
+
 test("pagination stops at limit and total", async () => {
   const offsets: number[] = [];
   const full = Array.from({ length: 20 }, (_, i) => posting(`job-${i}`));

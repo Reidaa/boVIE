@@ -105,21 +105,45 @@ const displayField = z.object({
   inline: z.boolean().default(true),
 });
 
-const offerDetails = z.object({
-  title: text(1, 256),
-  organization: z.string(),
-  /** An ISO 3166-1 alpha-2 code, or "" when the source names no known country. */
+/** One place of an offer: an ISO 3166-1 alpha-2 country, or "" when unknown, and a city or "". */
+const location = z.object({
   country: z.string().transform(countryCode),
-  /** The city name, or "" when the source gives none. */
   city: z.string().transform(cleanCity),
-  url: httpUrl,
-  fields: z.array(displayField).max(25).default([]),
 });
+
+const offerDetails = z
+  .object({
+    title: text(1, 256),
+    organization: z.string(),
+    /** The primary location's country: an ISO 3166-1 alpha-2 code, or "" when unknown. */
+    country: z.string().transform(countryCode),
+    /** The primary location's city, or "" when the source gives none. */
+    city: z.string().transform(cleanCity),
+    url: httpUrl,
+    fields: z.array(displayField).max(25).default([]),
+    /**
+     * Every place of the offer, the primary one first. Messages without it, such as those sent
+     * before offers had several places, get the primary location alone.
+     */
+    locations: z.array(location).optional(),
+  })
+  .transform(({ locations, ...offer }) => ({
+    ...offer,
+    locations: locations?.length ? locations : [{ country: offer.country, city: offer.city }],
+  }))
+  .refine((offer) => offer.locations[0]?.country === offer.country && offer.locations[0]?.city === offer.city, {
+    message: "The first location must be the primary country and city",
+  });
 
 export type DisplayField = z.output<typeof displayField>;
 export type OfferDetails = z.output<typeof offerDetails>;
+export type Location = z.output<typeof location>;
 
-/** The offer content as compact JSON, in a fixed field order, so its hash is stable. */
+/**
+ * The offer content as compact JSON, in a fixed field order, so its hash is stable. `locations`
+ * appears only when the offer has extra places: an offer with one place keeps the JSON, and so
+ * the hash and the `updated` event IDs, that it had before offers had several places.
+ */
 function offerJson(offer: OfferDetails): string {
   return JSON.stringify({
     title: offer.title,
@@ -128,6 +152,7 @@ function offerJson(offer: OfferDetails): string {
     city: offer.city,
     url: offer.url,
     fields: offer.fields.map(({ name, value, inline }) => ({ name, value, inline })),
+    ...(offer.locations.length > 1 && { locations: offer.locations.map(({ country, city }) => ({ country, city })) }),
   });
 }
 

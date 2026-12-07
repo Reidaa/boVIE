@@ -9,10 +9,12 @@ import { setTimeout } from "node:timers/promises";
 import { logger } from "@bovie/cli-common";
 import { recordPage, requireRecentResults, SourceSilent, seen } from "@bovie/collector-store";
 import {
+  COUNTRIES,
   cleanCity,
   countryName,
   createOfferEvent,
   type DisplayField,
+  type Location,
   type OfferEvent,
   truncate,
 } from "@bovie/offer-events";
@@ -118,9 +120,54 @@ function locationCity(location: string | null, code: string): string {
   return cleanCity(parts.join(", "));
 }
 
+const COUNTRY_CODES = new Set(COUNTRIES.map((country) => country.countryId));
+
+/** ISO codes by lower-case English and French country name ("spain", "espagne"). */
+const CODES_BY_COUNTRY_NAME = new Map(
+  [...COUNTRY_CODES].flatMap((code) =>
+    [ENGLISH_COUNTRY_NAMES.of(code), countryName(code)].map((name) => [name?.toLowerCase(), code] as const),
+  ),
+);
+
+/**
+ * The country that a Workday `location` names: a part that is a country name ("Spain, Remote"),
+ * or a first part that is a code ("US, MA, Westford"). Null when it names none
+ * ("Nashville, TN": a last part is a region, not a country).
+ */
+function locationCountry(location: string): string | null {
+  const parts = location.split(",").map((part) => part.trim());
+  for (const part of parts) {
+    const code = CODES_BY_COUNTRY_NAME.get(part.toLowerCase());
+    if (code) {
+      return code;
+    }
+  }
+  return COUNTRY_CODES.has(parts[0] ?? "") ? (parts[0] as string) : null;
+}
+
+/**
+ * The job's places, the primary one first. Workday gives a country code for the primary
+ * location only, so each additional location takes the country it names, or else the primary
+ * one. Places with the same country and city appear once.
+ */
+function jobLocations(job: JobDetail, country: string): Location[] {
+  const places = [{ country, city: locationCity(job.location, country) }];
+  for (const location of job.additionalLocations) {
+    const code = locationCountry(location) ?? country;
+    places.push({ country: code, city: locationCity(location, code) });
+  }
+  const seen = new Set<string>();
+  return places.filter((place) => {
+    const key = `${place.country}\n${place.city}`;
+    return !seen.has(key) && seen.add(key);
+  });
+}
+
 /** The discovery event of the job at `externalPath` on `board`. */
 export function normalize(board: Board, externalPath: string, job: JobDetail): OfferEvent {
   const country = job.jobRequisitionLocation?.country?.alpha2Code ?? "";
+  const locations = jobLocations(job, country);
+  const countries = [...new Set(locations.map((place) => place.country).filter(Boolean))];
   const fields: Pick<DisplayField, "name" | "value">[] = [
     { name: "Entreprise", value: truncate(board.company, 1024) },
     {
@@ -128,8 +175,8 @@ export function normalize(board: Board, externalPath: string, job: JobDetail): O
       value: truncate([job.location, ...job.additionalLocations].filter(Boolean).join(", "), 1024) || "N/A",
     },
   ];
-  if (country) {
-    fields.push({ name: "Pays", value: countryName(country) });
+  if (countries.length) {
+    fields.push({ name: "Pays", value: truncate(countries.map(countryName).join(", "), 1024) });
   }
   for (const [name, value] of [
     ["Publié le", job.startDate],
@@ -149,9 +196,10 @@ export function normalize(board: Board, externalPath: string, job: JobDetail): O
       title: truncate(job.title.trim(), 256),
       organization: board.company,
       country,
-      city: locationCity(job.location, country),
+      city: locations[0]?.city ?? "",
       url: `${board.origin}/${board.site}${externalPath}`,
       fields,
+      locations,
     },
   });
 }

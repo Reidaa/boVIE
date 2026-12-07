@@ -22,6 +22,10 @@ user. It owns duplicate removal. The webapp calls it synchronously. Discord deli
 - `city` is the city alone, or `""`. Collectors drop the region and country parts that sources add
   (`DALLAS -TX-`, `US, CA, Santa Clara`). Names in capitals become title case. Names are not
   translated: Business France writes `Londres` and `Munich`, Workday boards write `London` and `München`.
+- `country` and `city` are the primary location. `locations` lists every place of the offer, the
+  primary one first, each with an ISO country and a city. A Workday job can span several countries
+  (`France, Remote` and `Spain, Remote`); Business France offers have one place. A message without
+  `locations` has its primary location alone. The country filter should match any location.
 - Collectors publish only `discovered`. The contract already allows `updated` and `closed`.
 - Collectors store `last_seen_at` per offer, so they can detect an offer that left the source.
 

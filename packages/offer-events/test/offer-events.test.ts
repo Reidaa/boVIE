@@ -9,6 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
+  contentHash,
   countryName,
   createOfferEvent,
   type OfferEventInput,
@@ -104,8 +105,13 @@ test("URLs are stored in normal form", () => {
   );
 });
 
+function withLocations(locations: { country: string; city: string }[]) {
+  return event("ABC", { offer: { ...event().offer, locations } }).offer;
+}
+
 function withPlace(place: { country?: string; city?: string }) {
-  return event("ABC", { offer: { ...event().offer, ...place } }).offer;
+  const { locations: _primary, ...offer } = event().offer;
+  return event("ABC", { offer: { ...offer, ...place } }).offer;
 }
 
 test.each([
@@ -142,6 +148,47 @@ test("truncation counts characters like the limits", () => {
   expect(truncate("abcdef", 4)).toBe("abcd");
   expect(truncate("abc", 4)).toBe("abc");
   expect(truncate("ab😀cd", 3)).toBe("ab😀");
+});
+
+test("an offer without locations has its primary location", () => {
+  expect(event().offer.locations).toEqual([{ country: "FR", city: "Paris" }]);
+});
+
+test("each location is stored with an ISO country", () => {
+  const offer = withLocations([
+    { country: "France", city: "Paris" },
+    { country: "ESPAGNE", city: " Madrid " },
+  ]);
+  expect(offer.locations).toEqual([
+    { country: "FR", city: "Paris" },
+    { country: "ES", city: "Madrid" },
+  ]);
+});
+
+test("the first location must be the primary one", () => {
+  expect(() => withLocations([{ country: "ES", city: "Madrid" }])).toThrow(/primary/);
+});
+
+test("only extra locations change the content hash", () => {
+  // Offers with one location keep the hash they had before locations existed.
+  const single = event().offer;
+  expect(contentHash(withLocations([{ country: "FR", city: "Paris" }]))).toBe(contentHash(single));
+  expect(contentHash(withLocations([...single.locations, { country: "ES", city: "Madrid" }]))).not.toBe(
+    contentHash(single),
+  );
+});
+
+test("several locations survive serialization", () => {
+  const original = event("ABC", {
+    offer: {
+      ...event().offer,
+      locations: [
+        { country: "FR", city: "Paris" },
+        { country: "ES", city: "Madrid" },
+      ],
+    },
+  });
+  expect(parseOfferEvent(serializeOfferEvent(original)).offer.locations).toEqual(original.offer.locations);
 });
 
 test("serialization round-trips", () => {
