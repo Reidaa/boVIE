@@ -12,16 +12,16 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-test("the sender without a webhook turns delivery off", async () => {
+test("the notifier without a webhook turns delivery off", async () => {
   // Railway does not copy the sealed webhook into PR environments.
-  process.chdir(mkdtempSync(join(tmpdir(), "bovie-sender-")));
+  process.chdir(mkdtempSync(join(tmpdir(), "bovie-notifier-")));
   vi.stubEnv("DISCORD_WEBHOOK_URL", undefined);
-  // An invalid database URL makes the test fail if the sender opens a db.
+  // An invalid database URL makes the test fail if the notifier opens a db.
   vi.stubEnv("DATABASE_URL", "no delivery");
   const out: string[] = [];
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => out.push(String(chunk)) > 0);
 
-  await main(["node", "discord-sender"]);
+  await main(["node", "discord-notifier"]);
 
   expect(process.exitCode ?? 0).toBe(0);
   expect(out.join("")).toContain("Discord delivery is off");

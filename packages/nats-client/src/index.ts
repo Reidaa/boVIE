@@ -19,6 +19,8 @@ import {
 import { type NatsConnection, nanos, connect as natsConnect } from "@nats-io/transport-node";
 
 export const STREAM = "OFFERS";
+// discord-notifier's durable consumer. It keeps the name of the former discord-intake service:
+// a new consumer would replay the stream, which holds offers older than the Discord inbox.
 export const CONSUMER = "discord-intake";
 
 // Limits retention keeps acknowledged messages, so several consumers can read the stream and a

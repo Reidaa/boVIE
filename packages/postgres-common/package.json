@@ -2,13 +2,11 @@
   "name": "@bovie/postgres-common",
   "version": "0.5.0",
   "private": true,
-  "description": "PostgreSQL databases (Drizzle), queue leases, migration runner",
+  "description": "PostgreSQL databases (Drizzle), migration runner",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./migrate": "./src/migrate.ts",
-    "./queue": "./src/queue.ts",
-    "./queue-table": "./src/queue-table.ts"
+    "./migrate": "./src/migrate.ts"
   },
   "scripts": {
     "check": "tsc -p .",

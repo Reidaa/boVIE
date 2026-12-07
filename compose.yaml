@@ -24,7 +24,7 @@ services:
       NATS_SETUP_PASSWORD: ${NATS_SETUP_PASSWORD:-local-nats-setup}
       NATS_COLLECTOR_BUSINESS_FRANCE_PASSWORD: ${NATS_COLLECTOR_BUSINESS_FRANCE_PASSWORD:-local-nats-collector-business-france}
       NATS_COLLECTOR_WORKDAY_PASSWORD: ${NATS_COLLECTOR_WORKDAY_PASSWORD:-local-nats-collector-workday}
-      NATS_DISCORD_INTAKE_PASSWORD: ${NATS_DISCORD_INTAKE_PASSWORD:-local-nats-discord-intake}
+      NATS_DISCORD_NOTIFIER_PASSWORD: ${NATS_DISCORD_NOTIFIER_PASSWORD:-local-nats-discord-notifier}
     volumes:
       - nats:/data/jetstream
       - ./deploy/nats.conf:/etc/nats/nats.conf:ro
@@ -62,8 +62,8 @@ services:
     <<: *app
     build:
       context: .
-      dockerfile: apps/discord-intake/Dockerfile
-    image: bovie-discord-intake:local
+      dockerfile: apps/discord-notifier/Dockerfile
+    image: bovie-discord-notifier:local
     command: [discord-store-migrate]
     environment:
       DATABASE_URL: postgres://discord:local-discord-only@postgres/discord
@@ -109,36 +109,23 @@ services:
       migrate-collector-workday: {condition: service_completed_successfully}
       nats: {condition: service_healthy}
 
-  discord-intake:
+  discord-notifier:
     <<: *app
     build:
       context: .
-      dockerfile: apps/discord-intake/Dockerfile
-    image: bovie-discord-intake:local
-    command: [discord-intake]
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: postgres://discord:local-discord-only@postgres/discord
-      NATS_URL: nats://nats:4222
-      NATS_USER: discord-intake
-      NATS_PASSWORD: ${NATS_DISCORD_INTAKE_PASSWORD:-local-nats-discord-intake}
-    depends_on:
-      migrate-discord: {condition: service_completed_successfully}
-      nats: {condition: service_healthy}
-
-  discord-sender:
-    <<: *app
-    build:
-      context: .
-      dockerfile: apps/discord-sender/Dockerfile
-    image: bovie-discord-sender:local
-    command: [discord-sender]
+      dockerfile: apps/discord-notifier/Dockerfile
+    image: bovie-discord-notifier:local
+    command: [discord-notifier]
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://discord:local-discord-only@postgres/discord
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      NATS_URL: nats://nats:4222
+      NATS_USER: discord-notifier
+      NATS_PASSWORD: ${NATS_DISCORD_NOTIFIER_PASSWORD:-local-nats-discord-notifier}
     depends_on:
       migrate-discord: {condition: service_completed_successfully}
+      nats: {condition: service_healthy}
 
 volumes:
   postgres:

@@ -2,7 +2,11 @@
 
 ## Status
 
-Accepted
+Accepted as guidance until v1.
+
+Before v1, the rules below are defaults, not hard limits. A change may depart from a rule when
+it makes the system simpler or cheaper. Record each departure in this ADR, with its reason.
+At v1, the rules become binding.
 
 ## Context
 
@@ -15,7 +19,8 @@ The system is already split this way:
 
 - One scheduled collector per source. Each collector owns its database and publishes new offers
   as `OfferEvent` messages to the JetStream `OFFERS` stream (`offers.<source>.v1`).
-- `discord-intake` and `discord-sender` read the stream and share the `discord` database.
+- `discord-notifier` reads the stream, posts new offers to Discord and owns the `discord`
+  database.
 - No service reads another service's database or imports another service's code.
 
 The drivers, in priority order:
@@ -125,14 +130,23 @@ the cheaper choice.
 - A collector run fails when its scan has returned no results for 12 hours (`MAX_SILENCE` in
   `collector_store`). Scrapers usually break this way: the source answers with an empty list,
   not an error. A failed run is visible in Railway.
-- `discord-intake` retries a failing message until it succeeds, with a delay that doubles from
+- `discord-notifier` retries a failing message until it succeeds, with a delay that doubles from
   30 seconds up to 1 hour. It logs the stream sequence of each failure. There is no delivery
   limit or dead-letter subject: a limit would drop offers during a long database outage, and
   JetStream keeps the message for 90 days, so a later fix still delivers it.
 - A manual review of every new synchronous call between services.
 
+## Departures before v1
+
+- **2026-12-04: one Discord service.** `discord-intake` and `discord-sender` merged into
+  `discord-notifier`. The PostgreSQL `deliveries` queue between them duplicated what JetStream
+  already does: leases (`ack_wait`), retries with backoff (`nak` with a delay) and redelivery.
+  The merge removes one always-on container, the lease code and the queue table. Cost: a
+  Discord outage or rate limit now also slows reads from `OFFERS`, and Discord and NATS
+  credentials share one service. At the current volume, a delay of minutes is acceptable.
+
 ## Notes
 
 Author: Thomas KEMKEMIAN
 Approved: Thomas KEMKEMIAN, 2026-10-18
-Last Updated: 2026-11-13
+Last Updated: 2026-12-04

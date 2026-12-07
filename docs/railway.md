@@ -8,7 +8,7 @@ and variables. Railway deploys a commit only after every GitHub workflow for tha
 Railway creates a temporary PR environment for each pull request and deletes it when the
 pull request closes. A PR environment copies production and deploys the pull request branch.
 It gets an empty PostgreSQL server and its own broker. It does not post to Discord: Railway does not copy
-the sealed `DISCORD_WEBHOOK_URL`, so `discord-sender` logs a warning and exits.
+the sealed `DISCORD_WEBHOOK_URL`, so `discord-notifier` logs a warning and exits.
 
 The deployment uses private networking and creates no public domains or database proxies.
 
@@ -20,14 +20,13 @@ The deployment uses private networking and creates no public domains or database
 | `nats` | Persistent JetStream broker | NATS with the repository configuration |
 | `collector-business-france` | Collect and publish at minute 12, every two hours UTC | `collector-business-france` |
 | `collector-workday` | Collect and publish at minute 32, every two hours UTC | `collector-workday` |
-| `discord-intake` | Read offers and queue Discord messages | `discord-intake` |
-| `discord-sender` | Post queued messages to Discord | `discord-sender` |
+| `discord-notifier` | Read offers and post new ones to Discord | `discord-notifier` |
 
 Every application or broker service uses the repository root as its build context and has an explicit Dockerfile path.
 Each application image holds only its runtime and its bundled commands.
 Railway creates and mounts the storage of `postgres`.
 `postgres` holds one database per app: `collector_business_france`, `collector_workday`,
-and `discord`. `discord-intake` and `discord-sender` share `discord`.
+and `discord`. `discord-notifier` owns `discord`.
 NATS stores JetStream data on `nats-jetstream`, mounted at `/data`.
 NATS requires its volume mount before starting.
 All services run in `europe-west4-drams3a`.
@@ -43,7 +42,7 @@ Retain an alphabetic prefix when rotating NATS passwords.
 Use only letters and digits when rotating `PGPASSWORD`: each `DATABASE_URL` contains it without encoding.
 
 The collectors run `collector-store-migrate --wait-timeout 180` (on Bun) before deployment.
-`discord-intake` runs `discord-store-migrate --wait-timeout 180` (on Node.js).
+`discord-notifier` runs `discord-store-migrate --wait-timeout 180` (on Node.js).
 `collector-workday` requires `WORKDAY_BOARDS`, the JSON list of boards it collects.
 Set it on that service; the repository holds no board list.
 The Business France collector uses `BUSINESS_FRANCE_API_KEY` when it is set in Railway.
@@ -53,10 +52,8 @@ These commands wait for the PostgreSQL server, create the app's database when it
 then apply migrations.
 Migration failures stop the deployment and are not retried as connection failures.
 Workers retry while their database or broker is starting.
-`discord-sender` has no migration. Until the `discord-intake` migration creates `discord`,
-the sender logs each failed attempt and tries again.
 On a new broker, the first collector run creates the `OFFERS` stream.
-`discord-intake` waits for the stream, then creates its consumer.
+`discord-notifier` waits for the stream, then creates its consumer.
 
 ## Change the infrastructure
 
@@ -80,28 +77,32 @@ Removing a resource or a variable is destructive. A non-interactive `apply` then
 `--confirm-destructive`. Two detached volumes, `postgres-jnxp-volume` and
 `mysql-discord-volume-uvDU`, are not in the file; Railway keeps them.
 
-### Switch from MySQL to PostgreSQL
+### Switch from `discord-intake` and `discord-sender` to `discord-notifier`
 
-The apps use PostgreSQL. Railway production still runs the `mysql` server until the next
-`apply`, which deletes `mysql` with its volume and creates `postgres`. No data moves: the apps
-start with empty databases.
+`discord-notifier` replaces both services. It keeps their `discord` database and their
+durable consumer, `discord-intake`, so it does not replay the stream. Its migration moves the
+sent state from the `deliveries` table to the inbox, then drops `deliveries`. A row that is
+still pending at that moment is lost, because its stream message is already acknowledged.
+Do the switch in this order:
 
-Empty collector databases make the collectors publish every offer they find again, and an
-empty `discord` database queues each of them for Discord. To keep Discord from posting the
-backlog, do the switch in this order:
-
-1. Remove `DISCORD_WEBHOOK_URL` from `discord-sender`. The sender then logs a warning and
-   exits; nothing is posted.
-2. Run `railway config apply`, with `--confirm-destructive` in a non-interactive shell.
-3. Wait until each collector has run once (they run every two hours) and `discord-intake` has
-   queued the offers.
-4. Mark that backlog delivered, once:
+1. Set `NATS_DISCORD_NOTIFIER_PASSWORD` on `nats`. Use `bovie_` and then letters and digits.
+   Do this before the merge: `deploy/nats.conf` reads it, and NATS does not start without it.
+2. Merge the change to `main`. Railway redeploys `nats` with the `discord-notifier` account.
+   `discord-intake` then cannot log in. `discord-sender` keeps posting pending rows.
+3. Check that no Discord message is pending:
 
    ```sh
-   railway ssh --service postgres -- 'psql -U "$PGUSER" -d discord -c "UPDATE deliveries SET completed_at = now() WHERE completed_at IS NULL"'
+   railway ssh --service postgres -- 'psql -U "$PGUSER" -d discord -c "SELECT count(*) FROM deliveries WHERE completed_at IS NULL"'
    ```
 
-5. Set `DISCORD_WEBHOOK_URL` again (sealed). From then on, only new offers are posted.
+   If the count is not 0, wait and check again. A count that stays above 0 means Discord
+   rejects the messages: read `railway logs --service discord-sender`.
+4. Run `railway config plan`. The plan deletes `discord-intake` and `discord-sender`, creates
+   `discord-notifier`, and removes `NATS_DISCORD_INTAKE_PASSWORD` from `nats`.
+5. Run `railway config apply`, with `--confirm-destructive` in a non-interactive shell.
+6. Set `DISCORD_WEBHOOK_URL` (sealed) on `discord-notifier`. Until then, the service logs a
+   warning and exits.
+7. Check `railway logs --service discord-notifier --lines 50`.
 
 PR environments are a project setting in the dashboard. Railway IaC cannot set them.
 
@@ -115,8 +116,8 @@ With the [Railway CLI](https://docs.railway.com/guides/cli) installed and linked
 ```sh
 railway status
 railway logs --service collector-business-france --lines 50
-railway logs --service discord-intake --lines 50
+railway logs --service discord-notifier --lines 50
 ```
 
 Collectors finish after successful runs. That exit is expected.
-`discord-intake` and `discord-sender` must stay running in production.
+`discord-notifier` must stay running in production.

@@ -9,9 +9,7 @@ import { searchParameters } from "@bovie/collector-business-france/src/search.ts
 import { upgrade as upgradeCollector } from "@bovie/collector-store/migrations";
 import { collect as collectWorkday } from "@bovie/collector-workday/src/workday.ts";
 import { board, fakeFetch, pages, posting } from "@bovie/collector-workday/test/fixtures.ts";
-import { CONSUMER_CONFIG, ensureConsumer, receiveMessage } from "@bovie/discord-intake/src/intake.ts";
-import { deliverOne } from "@bovie/discord-sender/src/delivery.ts";
-import { accept, deliveries } from "@bovie/discord-store";
+import { CONSUMER_CONFIG, type Discord, ensureConsumer, handle } from "@bovie/discord-notifier/src/notifier.ts";
 import { upgrade as upgradeDiscord } from "@bovie/discord-store/migrations";
 import { CONSUMER, deleteStream, ensureStream, manager, Publisher, STREAM, STREAM_CONFIG } from "@bovie/nats-client";
 import { type OfferEvent, parseOfferEvent } from "@bovie/offer-events";
@@ -68,7 +66,7 @@ describe.skipIf(!URL)("with a disposable JetStream server", () => {
     }
   });
 
-  test("intake waits for the first collector to create the stream", async () => {
+  test("the notifier waits for the first collector to create the stream", async () => {
     const nc = await natsConnect({ servers: URL });
     try {
       const jsm = await manager(nc);
@@ -124,13 +122,13 @@ describe.skipIf(!URL)("both sources through real JetStream", () => {
   });
 
   describeWithPostgres("with disposable databases", () => {
-    test("collectors publish, intake survives a lost acknowledgment, and the sender posts each offer once", async () => {
+    test("collectors publish, and the notifier posts each offer once despite a lost acknowledgment", async () => {
       vi.stubEnv("NATS_URL", URL);
       vi.stubEnv("NATS_USER", undefined);
       vi.stubEnv("NATS_PASSWORD", undefined);
       const businessFrance = (await createDatabase(upgradeCollector)).db;
       const workday = (await createDatabase(upgradeCollector)).db;
-      const discord = (await createDatabase(upgradeDiscord)).db;
+      const discordDb = (await createDatabase(upgradeDiscord)).db;
 
       const published: OfferEvent[] = [];
       {
@@ -151,10 +149,19 @@ describe.skipIf(!URL)("both sources through real JetStream", () => {
         await publisher.publish(published[0]!);
       }
 
+      const sent: string[] = [];
+      const discord: Discord = {
+        webhookUrl: "https://discord.invalid/webhook",
+        fetch: (async (input: string | URL | Request) => {
+          sent.push(String(input));
+          return new Response(null, { status: 204 });
+        }) as typeof fetch,
+        sleep: async () => {},
+      };
       const nc = await natsConnect({ servers: URL });
       try {
         const jsm = await manager(nc);
-        // The first collector run created the stream; intake adds its consumer.
+        // The first collector run created the stream; the notifier adds its consumer.
         expect(await ensureConsumer(jsm)).toBe(true);
         // A short ack wait exercises broker redelivery after a lost consumer acknowledgment.
         await jsm.consumers.update(STREAM, CONSUMER, { ...CONSUMER_CONFIG, ack_wait: nanos(200) });
@@ -163,25 +170,19 @@ describe.skipIf(!URL)("both sources through real JetStream", () => {
         const lost = (await consumer.next({ expires: 2000 })) as JsMsg;
         const delivered = (await consumer.next({ expires: 2000 })) as JsMsg;
         expect([lost.info.streamSequence, delivered.info.streamSequence]).toEqual([1, 2]);
-        // Commit the first message but lose its acknowledgment.
-        await accept(discord, parseOfferEvent(lost.data));
-        await receiveMessage(discord, delivered);
+        // Post the first offer but lose its acknowledgment.
+        const lostAck = { subject: lost.subject, data: lost.data, info: lost.info, ackAck: async () => true, nak() {} };
+        expect(await handle(discordDb, discord, lostAck)).toBe(true);
+        expect(await handle(discordDb, discord, delivered)).toBe(true);
         const replay = await consumer.next({ expires: 2000 });
         expect(replay?.data).toEqual(lost.data);
-        await receiveMessage(discord, replay!);
+        expect(await handle(discordDb, discord, replay!)).toBe(true);
         // Acknowledged messages stay in the stream for other consumers.
         expect((await jsm.streams.info(STREAM)).state.messages).toBe(2);
       } finally {
         await nc.close();
       }
 
-      expect(await discord.$count(deliveries)).toBe(2);
-      const sent: string[] = [];
-      const discordApi = async (input: string | URL | Request) => {
-        sent.push(String(input));
-        return new Response(null, { status: 204 });
-      };
-      while (await deliverOne(discord, discordApi as typeof fetch, "https://discord.invalid/webhook")) {}
       expect(sent).toHaveLength(2);
     });
   });

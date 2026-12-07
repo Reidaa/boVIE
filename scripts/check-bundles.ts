@@ -13,14 +13,13 @@ import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "no
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
-const APPS = ["collector-business-france", "collector-workday", "discord-intake", "discord-sender"];
+const APPS = ["collector-business-france", "collector-workday", "discord-notifier"];
 
 /** Modules that each service must not contain, besides the other apps. */
 const FORBIDDEN: Record<string, string[]> = {
   "collector-business-france": ["packages/discord-store/"],
   "collector-workday": ["packages/discord-store/"],
-  "discord-intake": ["packages/collector-store/"],
-  "discord-sender": ["packages/collector-store/", "@nats-io"],
+  "discord-notifier": ["packages/collector-store/"],
 };
 
 /** Extra arguments to check besides `--help`, per command. */

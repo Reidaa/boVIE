@@ -1,17 +1,17 @@
 # Service ownership
 
 The project collects general job offers from Workday career sites, and VIE/VIA offers from
-Business France. The pnpm workspace separates four deployable services from six shared libraries.
+Business France. The pnpm workspace separates three deployable services from six shared libraries.
 Each service declares its own dependencies and has its own Dockerfile.
 The root package installs development tools only.
 
 | Library | Owns | Used by |
 | --- | --- | --- |
-| `offer-events` | Version-1 offer events with stable event IDs | Collectors, `discord-intake`, `discord-sender` |
+| `offer-events` | Version-1 offer events with stable event IDs | Collectors, `discord-notifier` |
 | `collector-store` | Published offers, content hashes, sightings, checkpoints, collector database migrations | Collectors |
-| `discord-store` | Inbox, queued messages, atomic acceptance, Discord database migrations | `discord-intake` and `discord-sender` |
-| `postgres-common` | PostgreSQL connections, queue leases, migration execution | Both storage libraries and database clients |
-| `nats-client` | NATS connection, stream names and settings, stream creation, and the collectors' publisher | Collectors, `discord-intake` |
+| `discord-store` | Inbox, delivery state, Discord database migrations | `discord-notifier` |
+| `postgres-common` | PostgreSQL connections, migration execution | Both storage libraries and database clients |
+| `nats-client` | NATS connection, stream names and settings, stream creation, and the collectors' publisher | Collectors, `discord-notifier` |
 | `cli-common` | Entrypoint environment loading, failure logging and clean stops | Deployable services |
 
 A library cannot import a service. A service cannot import another service.
@@ -20,19 +20,21 @@ A library cannot import a service. A service cannot import another service.
 It checks entrypoints, bundled migrations, and the absence of unrelated service code.
 
 Each worker has one role.
-Collectors cannot send Discord messages. `discord-sender` has no NATS client.
+Collectors cannot send Discord messages.
 Each collector publishes only its own source's subject.
-Collectors create the `OFFERS` stream when it is missing. `discord-intake` creates its own consumer.
-`discord-intake` can update its own consumer, because NATS uses the same request to create and to update a consumer.
+Collectors create the `OFFERS` stream when it is missing. `discord-notifier` creates its own consumer.
+That consumer keeps the name `discord-intake`, from the service that `discord-notifier` replaced:
+a new consumer would replay offers older than the Discord inbox and post them again.
+`discord-notifier` can update its own consumer, because NATS uses the same request to create and to update a consumer.
 No service can update the stream or delete the stream or a consumer. Only the `nats-setup` administrator account can.
-`discord-intake` and `discord-sender` share the `discord` database and never query collector databases.
+`discord-notifier` owns the `discord` database and never queries collector databases.
 
 Collectors publish each page and wait for JetStream acknowledgments before recording it.
 A crash in between republishes the same event IDs; the Discord inbox drops the duplicates.
 Collection restarts replay from the beginning because search results can move between runs.
 One active collector per source is the supported mode.
 The stream keeps acknowledged messages for 90 days, so new consumers can replay them.
-Delivery claims expire after 120 seconds. Discord delivery is at least once.
+JetStream redelivers a message that is not acknowledged within 120 seconds. Discord delivery is at least once.
 A crash after Discord accepts a message can produce a duplicate on retry.
 
 One Workday collector scans every board in the required `WORKDAY_BOARDS` variable.

@@ -3,8 +3,8 @@
  * it makes. Runs when NATS_AUTH_TEST_URL points at a disposable broker with that configuration
  * and its documented local passwords.
  */
-import { ensureConsumer } from "@bovie/discord-intake/src/intake.ts";
-import { connect, deleteStream, ensureStream, manager, STREAM, subject } from "@bovie/nats-client";
+import { ensureConsumer } from "@bovie/discord-notifier/src/notifier.ts";
+import { CONSUMER, connect, deleteStream, ensureStream, manager, STREAM, subject } from "@bovie/nats-client";
 import { type Source, serializeOfferEvent } from "@bovie/offer-events";
 import { sampleEvent } from "@bovie/test-support";
 import { jetstream } from "@nats-io/jetstream";
@@ -17,7 +17,7 @@ const PASSWORDS: Record<string, string> = {
   "nats-setup": "local-nats-setup",
   "collector-business-france": "local-nats-collector-business-france",
   "collector-workday": "local-nats-collector-workday",
-  "discord-intake": "local-nats-discord-intake",
+  "discord-notifier": "local-nats-discord-notifier",
 };
 
 /** Connect as `user` the way the services do: through the environment. */
@@ -53,10 +53,10 @@ describe.skipIf(!URL)("deployment NATS permissions", () => {
       await ensureStream(await manager(nc));
       await jetstream(nc).publish(subject(source), serializeOfferEvent(sampleEvent("ABC", { source })));
     }
-    const receiver = await connectAs("discord-intake");
+    const receiver = await connectAs("discord-notifier");
     connections.push(receiver);
     expect(await ensureConsumer(await manager(receiver))).toBe(true);
-    const consumer = await jetstream(receiver).consumers.get(STREAM, "discord-intake");
+    const consumer = await jetstream(receiver).consumers.get(STREAM, CONSUMER);
     for (let received = 0; received < sources.length; received++) {
       const message = await consumer.next({ expires: 2000 });
       expect(message).not.toBeNull();
@@ -69,13 +69,13 @@ describe.skipIf(!URL)("deployment NATS permissions", () => {
       "collector-business-france",
       [
         "offers.workday.v1",
-        "_INBOX.discord-intake.>",
+        "_INBOX.discord-notifier.>",
         "$JS.API.STREAM.UPDATE.OFFERS",
         "$JS.API.STREAM.DELETE.OFFERS",
         "$JS.API.STREAM.CREATE.OTHER",
       ],
     ],
-    ["discord-intake", ["$JS.API.CONSUMER.CREATE.OFFERS.other", "$JS.API.CONSUMER.DELETE.OFFERS.discord-intake"]],
+    ["discord-notifier", ["$JS.API.CONSUMER.CREATE.OFFERS.other", "$JS.API.CONSUMER.DELETE.OFFERS.discord-intake"]],
   ])("%s can create only its own objects and change nothing", async (user, denied) => {
     const nc = await natsConnect({ servers: URL, user, pass: PASSWORDS[user] });
     connections.push(nc);
