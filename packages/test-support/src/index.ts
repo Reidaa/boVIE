@@ -5,7 +5,16 @@
  * server; wrap them in `describeWithPostgres`. Never point it at an application database.
  */
 import { randomUUID } from "node:crypto";
-import { createOfferEvent, type OfferEvent, type OfferEventInput } from "@bovie/offer-events";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  createOfferEvent,
+  type OfferEvent,
+  type OfferEventInput,
+  type OfferPayload,
+  toPayload,
+} from "@bovie/offer-events";
 import { type Database, type DatabaseConfig, openDatabase, parseDatabaseUrl } from "@bovie/postgres-common";
 import { sql } from "drizzle-orm";
 import { afterEach, describe } from "vitest";
@@ -85,4 +94,27 @@ export function sampleEvent(offerId = "ABC", changes: Partial<OfferEventInput> =
     },
     ...changes,
   });
+}
+
+/**
+ * The stored payload of `sampleEvent(offerId)` with `country` as written before collectors sent
+ * ISO codes, such as "CANADA". Migration tests insert it into a database at an older schema.
+ */
+export function legacyPayload(offerId: string, country: string): OfferPayload {
+  const payload = toPayload(sampleEvent(offerId));
+  return { ...payload, offer: { ...payload.offer, country } };
+}
+
+/**
+ * A copy of the drizzle-kit `migrationsFolder` that holds only its first `count` migrations.
+ * Migration tests upgrade a database with it to get an older schema, then with the real folder.
+ */
+export function firstMigrations(migrationsFolder: string, count: number): string {
+  const folder = mkdtempSync(join(tmpdir(), "bovie-migrations-"));
+  cpSync(migrationsFolder, folder, { recursive: true });
+  const journalPath = join(folder, "meta", "_journal.json");
+  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: object[] };
+  journal.entries = journal.entries.slice(0, count);
+  writeFileSync(journalPath, JSON.stringify(journal));
+  return folder;
 }

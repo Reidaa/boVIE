@@ -11,6 +11,8 @@ import {
   adminConfig,
   describeWithPostgres,
   dropDatabase,
+  firstMigrations,
+  legacyPayload,
   sampleEvent,
   testDatabases,
   withAdmin,
@@ -23,6 +25,43 @@ import { MIGRATIONS_FOLDER, upgrade } from "../src/migrations.ts";
 const createDatabase = testDatabases();
 
 describeWithPostgres("collector store", () => {
+  test("stored country names become ISO codes", async () => {
+    const { db, config } = await createDatabase((config) =>
+      upgradeSchema(config, firstMigrations(MIGRATIONS_FOLDER, 1)),
+    );
+    const stored = { CANADA: "CA", "ETATS-UNIS": "US", "N/A": "", FR: "FR" };
+    for (const [index, country] of Object.keys(stored).entries()) {
+      const payload = legacyPayload(`offer-${index}`, country);
+      await db.insert(offers).values({
+        sourceOfferId: payload.source_offer_id,
+        observedAt: new Date(payload.observed_at),
+        eventId: payload.event_id,
+        payload,
+        contentHash: "0".repeat(64),
+        lastSeenAt: new Date(),
+      });
+    }
+    await upgrade(config);
+    const rows = await db.execute<{ id: string; country: string }>(
+      sql`SELECT source_offer_id AS id, payload->'offer'->>'country' AS country FROM offers ORDER BY 1`,
+    );
+    expect(rows.map((row) => row.country)).toEqual(Object.values(stored));
+  });
+
+  test("the database refuses a country that is not an ISO code", async () => {
+    const { db } = await createDatabase(upgrade);
+    const payload = legacyPayload("ABC", "CANADA");
+    const row = {
+      sourceOfferId: payload.source_offer_id,
+      observedAt: new Date(payload.observed_at),
+      eventId: payload.event_id,
+      payload,
+      contentHash: "0".repeat(64),
+      lastSeenAt: new Date(),
+    };
+    await expect(db.insert(offers).values(row)).rejects.toHaveProperty("cause.code", "23514");
+  });
+
   test("recorded offers keep content hash and sightings", async () => {
     const { db } = await createDatabase(upgrade);
     const discovered = sampleEvent();
@@ -126,6 +165,12 @@ describeWithPostgres("collector store", () => {
   });
 });
 
+/** The number of migrations in the collector schema. */
+function migrationCount(): number {
+  return (JSON.parse(readFileSync(join(MIGRATIONS_FOLDER, "meta", "_journal.json"), "utf8")) as { entries: object[] })
+    .entries.length;
+}
+
 /** A copy of the collector migrations with `statements` added as a later migration named `tag`. */
 function migrationsWith(tag: string, statements: string[]): string {
   const folder = mkdtempSync(join(tmpdir(), "bovie-migrations-"));
@@ -167,7 +212,7 @@ describeWithPostgres("collector migrations", () => {
     await upgrade(config);
     await upgradeSchema(config, migrationsWith("9999_later", ["CREATE TABLE later (id integer PRIMARY KEY)"]));
     const applied = sql`SELECT COUNT(*)::int AS n FROM drizzle.__drizzle_migrations`;
-    expect(await withAdmin((db) => db.execute(applied), name)).toEqual([{ n: 2 }]);
+    expect(await withAdmin((db) => db.execute(applied), name)).toEqual([{ n: migrationCount() + 1 }]);
     expect(await withAdmin((db) => db.execute(sql`SELECT COUNT(*)::int AS n FROM later`), name)).toEqual([{ n: 0 }]);
   });
 
@@ -177,7 +222,7 @@ describeWithPostgres("collector migrations", () => {
     const later = migrationsWith("9999_later", ["CREATE TABLE later (id integer PRIMARY KEY)"]);
     await Promise.all(Array.from({ length: 4 }, () => upgradeSchema(config, later)));
     const applied = sql`SELECT COUNT(*)::int AS n FROM drizzle.__drizzle_migrations`;
-    expect(await withAdmin((db) => db.execute(applied), name)).toEqual([{ n: 2 }]);
+    expect(await withAdmin((db) => db.execute(applied), name)).toEqual([{ n: migrationCount() + 1 }]);
   });
 
   test("a failed migration changes nothing and is not retried", async () => {

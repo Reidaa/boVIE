@@ -5,9 +5,11 @@
  * migration to `./drizzle`. Never edit a migration that has run.
  */
 import type { OfferPayload } from "@bovie/offer-events";
+import { sql } from "drizzle-orm";
 import {
   bigint,
   char,
+  check,
   index,
   integer,
   jsonb,
@@ -19,15 +21,22 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 
-/** Published offers. `last_seen_at` is the last time a search listed the offer. */
-export const offers = pgTable("offers", {
-  sourceOfferId: varchar("source_offer_id", { length: 255 }).primaryKey(),
-  observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
-  eventId: uuid("event_id").notNull().unique(),
-  payload: jsonb("payload").$type<OfferPayload>().notNull(),
-  contentHash: char("content_hash", { length: 64 }).notNull(),
-  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),
-});
+/**
+ * Published offers. `last_seen_at` is the last time a search listed the offer. The payload's
+ * country must be an ISO 3166-1 alpha-2 code, or "" when unknown.
+ */
+export const offers = pgTable(
+  "offers",
+  {
+    sourceOfferId: varchar("source_offer_id", { length: 255 }).primaryKey(),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+    eventId: uuid("event_id").notNull().unique(),
+    payload: jsonb("payload").$type<OfferPayload>().notNull(),
+    contentHash: char("content_hash", { length: 64 }).notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [check("offers_country_iso", sql`${table.payload}->'offer'->>'country' ~ '^([A-Z]{2})?$'`)],
+);
 
 /** One row per scan: its last offset and the last time it returned results. */
 export const checkpoints = pgTable("checkpoints", {
