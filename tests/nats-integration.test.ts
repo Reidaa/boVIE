@@ -3,7 +3,6 @@
  * NATS_TEST_URL broker lives in this file, so they run one at a time and do not share the stream. Runs when NATS_TEST_URL points at a
  * disposable server; the database parts also need POSTGRES_TEST_ADMIN_URL.
  */
-import { logger } from "@bovie/cli-common";
 import { collect as collectBusinessFrance } from "@bovie/collector-business-france/src/collection.ts";
 import type { Job } from "@bovie/collector-business-france/src/job.ts";
 import { searchParameters } from "@bovie/collector-business-france/src/search.ts";
@@ -39,25 +38,6 @@ describe.skipIf(!URL)("with a disposable JetStream server", () => {
       expect((await jsm.streams.info(STREAM)).config.max_bytes).toBe(1024);
     } finally {
       await nc.close();
-    }
-  });
-
-  test("the publisher warns about an offer with an unknown country", async () => {
-    vi.stubEnv("NATS_URL", URL);
-    vi.stubEnv("NATS_USER", undefined);
-    vi.stubEnv("NATS_PASSWORD", undefined);
-    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
-    try {
-      await using publisher = await Publisher.open();
-      await publisher.publish(sampleEvent("KNOWN"));
-      expect(warn).not.toHaveBeenCalled();
-      const known = sampleEvent("ABC").offer;
-      const elsewhere = { country: "Atlantis", city: "Poseidonis" };
-      await publisher.publish(sampleEvent("ABC", { offer: { ...known, locations: [...known.locations, elsewhere] } }));
-      expect(warn).toHaveBeenCalledOnce();
-      expect(warn.mock.calls[0]?.[0]).toMatchObject({ source: "business_france", source_offer_id: "ABC" });
-    } finally {
-      warn.mockRestore();
     }
   });
 

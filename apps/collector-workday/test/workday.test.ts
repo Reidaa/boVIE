@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { logger } from "@bovie/cli-common";
 import { recordPage } from "@bovie/collector-store";
+import { placesText } from "@bovie/offer-events";
 import type { Database } from "@bovie/postgres-common";
 import { afterEach, expect, test, vi } from "vitest";
 import { ZodError } from "zod";
@@ -48,8 +49,7 @@ test("detail normalization", () => {
   expect(event.offer.url).toBe("https://example.wd3.myworkdayjobs.com/Careers/job/Paris/Data-Engineer_R1");
   expect(Object.fromEntries(event.offer.fields.map((field) => [field.name, field.value]))).toEqual({
     Entreprise: "Example",
-    Lieu: "Paris, Lyon",
-    Pays: "France",
+    Lieu: "Paris, France · Lyon, France",
     "Publié le": "2026-10-27",
     Contrat: "Full time",
     "Date limite": "2026-11-05",
@@ -58,17 +58,108 @@ test("detail normalization", () => {
 });
 
 test("detail normalization without optional fields", () => {
-  const job = jobDetailSchema.parse({ title: "Engineer", jobPostingId: "Engineer_R2", posted: true });
-  const event = normalize(board(), "/job/x/Engineer_R2", job);
-  expect([event.offer.country, event.offer.city]).toEqual(["", ""]);
-  expect(event.offer.fields.map((field) => field.name)).toEqual(["Entreprise", "Lieu"]);
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  try {
+    const job = jobDetailSchema.parse({ title: "Engineer", jobPostingId: "Engineer_R2", posted: true });
+    const event = normalize(board(), "/job/x/Engineer_R2", job);
+    expect([event.offer.country, event.offer.city]).toEqual(["", ""]);
+    expect(event.offer.fields.map((field) => field.name)).toEqual(["Entreprise", "Lieu"]);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("unknown country"),
+      "example/Careers",
+      "Engineer_R2",
+      null,
+      null,
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test.each(["N/A", "XX"])("a job with country code %j warns and has an unknown country", (code) => {
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  try {
+    const job = jobDetailSchema.parse({
+      ...detail("Engineer_R5").jobPostingInfo,
+      jobRequisitionLocation: { country: { alpha2Code: code } },
+    });
+    const offer = normalize(board(), "/job/x/Engineer_R5", job).offer;
+    expect(offer.country).toBe("");
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("unknown country"),
+      "example/Careers",
+      "Engineer_R5",
+      code,
+      "Paris",
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("an additional location that may be a US state or a country warns and has an unknown country", () => {
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  try {
+    const job = jobDetailSchema.parse({
+      ...detail("Engineer_R9").jobPostingInfo,
+      additionalLocations: ["Nashville, TN", "Spain, Remote", "Atlanta, Georgia"],
+    });
+    const offer = normalize(board(), "/job/x/Engineer_R9", job).offer;
+    expect(offer.locations).toEqual([
+      { country: "FR", city: "Paris" },
+      { country: "", city: "Nashville" },
+      { country: "ES", city: "" },
+      { country: "", city: "Atlanta" },
+    ]);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("unknown country"), "example/Careers", "Engineer_R9", [
+      "Nashville, TN",
+      "Atlanta, Georgia",
+    ]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("a job without a valid alpha2Code falls back to the country named in its primary location", () => {
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  try {
+    const job = jobDetailSchema.parse({
+      ...detail("Engineer_R8").jobPostingInfo,
+      location: "France, Remote",
+      additionalLocations: ["Spain, Remote"],
+      jobRequisitionLocation: { country: { alpha2Code: "N/A" } },
+    });
+    const offer = normalize(board(), "/job/x/Engineer_R8", job).offer;
+    expect(offer.country).toBe("FR");
+    expect(offer.city).toBe("");
+    expect(offer.locations).toEqual([
+      { country: "FR", city: "" },
+      { country: "ES", city: "" },
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 test.each([
   ["US, CA, Santa Clara", "US", "Santa Clara"],
+  ["US, CA, SANTA CLARA", "US", "Santa Clara"],
   ["Israel, Yokneam", "IL", "Yokneam"],
   ["Seattle, WA", "US", "Seattle"],
-  ["US, Remote", "US", "Remote"],
+  ["US, Remote", "US", ""],
+  ["Remote", "US", ""],
+  ["Czech Republic, Prague", "CZ", "Prague"],
+  ["London, UK", "GB", "London"],
+  ["The Netherlands, Amsterdam", "NL", "Amsterdam"],
+  ["Hong Kong", "HK", "Hong Kong"],
+  ["Singapore", "SG", "Singapore"],
+  ["SG, SINGAPORE", "SG", "Singapore"],
+  ["Luxembourg, Luxembourg", "LU", "Luxembourg"],
+  ["Panama, Panama", "PA", "Panama"],
   ["Mill Bay - Squl’ew'", "CA", "Mill Bay - Squl’ew'"],
   ["München", "DE", "München"],
   ["NYC", "US", "NYC"],
@@ -87,10 +178,9 @@ test.each([
     additional: ["Spain, Remote"],
     country: "FR",
     locations: [
-      { country: "FR", city: "Remote" },
-      { country: "ES", city: "Remote" },
+      { country: "FR", city: "" },
+      { country: "ES", city: "" },
     ],
-    countries: "France, Espagne",
   },
   {
     // A location without a country name is in the primary location's country.
@@ -101,7 +191,6 @@ test.each([
       { country: "US", city: "Atlanta" },
       { country: "US", city: "Nashville" },
     ],
-    countries: "États-Unis",
   },
   {
     location: "US, CA, Santa Clara",
@@ -112,19 +201,77 @@ test.each([
       { country: "US", city: "Westford" },
       { country: "IL", city: "Tel Aviv" },
     ],
-    countries: "États-Unis, Israël",
   },
+
   {
     // Two remote locations in one country are one place.
     location: "US, CA, Remote",
     additional: ["US, WA, Remote"],
     country: "US",
-    locations: [{ country: "US", city: "Remote" }],
-    countries: "États-Unis",
+    locations: [{ country: "US", city: "" }],
+  },
+  {
+    // Boards write some countries in other ways than their ISO name.
+    location: "France, Paris",
+    additional: [
+      "UK, London",
+      "USA, Remote",
+      "Czech Republic, Prague",
+      "Turkey, Istanbul",
+      "Korea, Seoul",
+      "The Netherlands, Amsterdam",
+      "Hong Kong",
+    ],
+    country: "FR",
+    locations: [
+      { country: "FR", city: "Paris" },
+      { country: "GB", city: "London" },
+      { country: "US", city: "" },
+      { country: "CZ", city: "Prague" },
+      { country: "TR", city: "Istanbul" },
+      { country: "KR", city: "Seoul" },
+      { country: "NL", city: "Amsterdam" },
+      { country: "HK", city: "Hong Kong" },
+    ],
+  },
+  {
+    // This board starts a location with its state, so "CA", "IN" and "DE" are states.
+    location: "CA, Santa Clara",
+    additional: ["CA, San Jose", "IN, Indianapolis", "DE, Wilmington", "FR, Paris"],
+    country: "US",
+    locations: [
+      { country: "US", city: "Santa Clara" },
+      { country: "US", city: "San Jose" },
+      { country: "US", city: "Indianapolis" },
+      { country: "US", city: "Wilmington" },
+      { country: "FR", city: "Paris" },
+    ],
+  },
+  {
+    // This board starts a location with its country, so "CA" and "DE" are countries.
+    location: "US, CA, Santa Clara",
+    additional: ["CA, Toronto", "DE, Berlin"],
+    country: "US",
+    locations: [
+      { country: "US", city: "Santa Clara" },
+      { country: "CA", city: "Toronto" },
+      { country: "DE", city: "Berlin" },
+    ],
+  },
+  {
+    // A town with a country's name, next to its US state, is in the US.
+    location: "Boston, MA",
+    additional: ["Lebanon, NH", "Mexico, Missouri"],
+    country: "US",
+    locations: [
+      { country: "US", city: "Boston" },
+      { country: "US", city: "Lebanon" },
+      { country: "US", city: "Mexico" },
+    ],
   },
 ])(
   "a job in $location and $additional has its own country for each place",
-  ({ location, additional, country, locations, countries }) => {
+  ({ location, additional, country, locations }) => {
     const job = jobDetailSchema.parse({
       ...detail("Engineer_R4").jobPostingInfo,
       location,
@@ -133,9 +280,84 @@ test.each([
     });
     const offer = normalize(board(), "/job/x/Engineer_R4", job).offer;
     expect(offer.locations).toEqual(locations);
-    expect(offer.fields.find((field) => field.name === "Pays")?.value).toBe(countries);
+    expect(offer.fields.find((field) => field.name === "Lieu")?.value).toBe(placesText(locations));
   },
 );
+
+test.each([["US, Georgia, Atlanta"], ["Atlanta, Georgia"]])(
+  "a US job's additional location %j is in the US state of Georgia",
+  (additional) => {
+    const job = jobDetailSchema.parse({
+      ...detail("Engineer_R6").jobPostingInfo,
+      location: "Atlanta, GA",
+      additionalLocations: [additional],
+      jobRequisitionLocation: { country: { alpha2Code: "US" } },
+    });
+    const offer = normalize(board(), "/job/x/Engineer_R6", job).offer;
+    expect(offer.locations).toEqual([{ country: "US", city: "Atlanta" }]);
+  },
+);
+
+test.each([
+  ["New York, New York", "New York"],
+  ["Washington", "Washington"],
+  ["US, California, Remote", ""],
+  ["US, CA, Remote", ""],
+])("the US location %j has a state's name as its city only when the name comes first", (location, city) => {
+  const job = jobDetailSchema.parse({
+    ...detail("Engineer_R7").jobPostingInfo,
+    location,
+    jobRequisitionLocation: { country: { alpha2Code: "US" } },
+  });
+  expect(normalize(board(), "/job/x/Engineer_R7", job).offer.city).toBe(city);
+});
+
+test.each([
+  // A country at the last position wins over a country name in the city position.
+  ["São Paulo, Brazil", "BR", "Salvador, Brazil", { country: "BR", city: "Salvador" }],
+  ["Paris, France", "FR", "Atlanta, Georgia, United States", { country: "US", city: "Atlanta" }],
+  ["Paris, France", "FR", "Lebanon, NH, United States", { country: "US", city: "Lebanon" }],
+  // "Georgia" names a US state or a country: off a US job, nothing tells which.
+  ["Paris, France", "FR", "Atlanta, Georgia", { country: "", city: "Atlanta" }],
+  // A country name at the first position wins over a US state code in the middle.
+  ["Atlanta, GA", "US", "Australia, WA, Perth", { country: "AU", city: "Perth" }],
+  ["Atlanta, GA", "US", "India, TN, Chennai", { country: "IN", city: "Chennai" }],
+  ["Atlanta, GA", "US", "Italy, MI, Milan", { country: "IT", city: "Milan" }],
+  // A trailing country code names the country.
+  ["Paris, FR", "FR", "Madrid, ES", { country: "ES", city: "Madrid" }],
+  ["Paris, FR", "FR", "Remote, ES", { country: "ES", city: "" }],
+])("a job in %j (%s) reads the additional location %j by position", (location, code, additional, place) => {
+  const job = jobDetailSchema.parse({
+    ...detail("Engineer_R9").jobPostingInfo,
+    location,
+    additionalLocations: [additional],
+    jobRequisitionLocation: { country: { alpha2Code: code } },
+  });
+  expect(normalize(board(), "/job/x/Engineer_R9", job).offer.locations[1]).toEqual(place);
+});
+
+test.each([
+  ["CA, Santa Clara", ""],
+  ["DE, Wilmington", ""],
+  ["GA, Atlanta", ""],
+  ["Atlanta, Georgia", ""],
+  ["Lebanon, NH", ""],
+  ["US, CA, Santa Clara", "US"],
+  ["Madrid, ES", "ES"],
+])("a job without an alpha2Code in %j has the country %j", (location, country) => {
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  try {
+    const job = jobDetailSchema.parse({
+      ...detail("Engineer_R10").jobPostingInfo,
+      location,
+      jobRequisitionLocation: { country: { alpha2Code: "N/A" } },
+    });
+    expect(normalize(board(), "/job/x/Engineer_R10", job).offer.country).toBe(country);
+    expect(warn).toHaveBeenCalledTimes(country ? 0 : 1);
+  } finally {
+    warn.mockRestore();
+  }
+});
 
 test("pagination stops at limit and total", async () => {
   const offsets: number[] = [];

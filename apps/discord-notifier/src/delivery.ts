@@ -5,7 +5,7 @@
  */
 import { logger } from "@bovie/cli-common";
 import type { OfferEvent, Source } from "@bovie/offer-events";
-import { truncate } from "@bovie/offer-events";
+import { placesText, truncate } from "@bovie/offer-events";
 
 // The card footer names the source, so readers can tell where an offer came from.
 export const SOURCE_LABELS: Record<Source, string> = {
@@ -35,14 +35,17 @@ function length(text: string): number {
   return Array.from(text).length;
 }
 
-/** The webhook body for one offer: a card with its fields, within Discord's text limits. */
+/**
+ * The webhook body for one offer: a card with its fields, within Discord's text limits. An offer
+ * without display fields gets its company and its places.
+ */
 export function discordPayload(event: OfferEvent) {
   const { offer } = event;
   let fields: EmbedField[] = offer.fields.map(({ name, value, inline }) => ({ name, value, inline }));
   if (fields.length === 0) {
     fields = [
       { name: "Entreprise", value: truncate(offer.organization, 1024) || "N/A" },
-      { name: "Lieu", value: truncate(`${offer.city}, ${offer.country}`, 1024) },
+      { name: "Lieu", value: truncate(placesText(offer.locations), 1024) || "N/A" },
     ];
   }
   const footer = SOURCE_LABELS[event.source];

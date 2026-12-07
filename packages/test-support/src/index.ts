@@ -97,6 +97,23 @@ export function sampleEvent(offerId = "ABC", changes: Partial<OfferEventInput> =
 }
 
 /**
+ * Countries as offers stored them before collectors sent ISO codes, and the code that the
+ * event parser, and so each store's migration, reads from each one.
+ */
+export const LEGACY_COUNTRIES: Readonly<Record<string, string>> = {
+  CANADA: "CA",
+  "ETATS-UNIS": "US",
+  "États-Unis": "US",
+  ISRAEL: "IL",
+  " fr ": "FR",
+  // JavaScript's trim removes a non-breaking space; PostgreSQL's does not.
+  "CA\u00a0": "CA",
+  AN: "AN",
+  XX: "",
+  "N/A": "",
+};
+
+/**
  * The stored payload of `sampleEvent(offerId)` with `country` as written before collectors sent
  * ISO codes, such as "CANADA". Migration tests insert it into a database at an older schema.
  */

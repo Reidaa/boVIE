@@ -1,8 +1,9 @@
+import { logger } from "@bovie/cli-common";
 import { checkpoints, MAX_SILENCE_MS, offers, SourceSilent } from "@bovie/collector-store";
 import { upgrade } from "@bovie/collector-store/migrations";
 import type { OfferEvent } from "@bovie/offer-events";
 import { describeWithPostgres, testDatabases } from "@bovie/test-support";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { collect, normalize } from "../src/collection.ts";
 import type { Job } from "../src/job.ts";
 import { searchParameters } from "../src/search.ts";
@@ -129,6 +130,9 @@ test("business france sends the country code and the city without its region", (
 
 test.each([
   ["MONTREAL -QC", "Montreal"],
+  ["TORONTO -ONT-", "Toronto"],
+  ["SAINT-MALO -FR", "Saint-Malo"],
+  ["AIX-EN-PROVENCE", "Aix-En-Provence"],
   ["FREIBURG IM BREISGAU", "Freiburg Im Breisgau"],
   ["WATERMAEL-BOITSFORT", "Watermael-Boitsfort"],
   ["L'AQUILA", "L'Aquila"],
@@ -138,8 +142,28 @@ test.each([
   expect(normalize({ ...job(1), cityName }).offer.city).toBe(city);
 });
 
-test.each([null, "", "XX"])("business france sends an unknown country %j as none", (countryId) => {
-  expect(normalize({ ...job(1), countryId }).offer.country).toBe("");
+test.each([
+  ["GP", "GP"],
+  ["fr", "FR"],
+])("business france accepts any valid ISO country code (%j -> %j)", (countryId, expected) => {
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  try {
+    expect(normalize({ ...job(1), countryId }).offer.country).toBe(expected);
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test.each([null, "", "XX"])("business france warns about the unknown country %j and sends none", (countryId) => {
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  try {
+    expect(normalize({ ...job(1), countryId }).offer.country).toBe("");
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("unknown country"), 1, countryId);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 test("business france long display values are truncated", () => {

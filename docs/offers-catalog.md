@@ -15,13 +15,24 @@ user. It owns duplicate removal. The webapp calls it synchronously. Discord deli
 
 - `OfferEvent` v1 has `title`, `organization`, `country`, `city`, `url`, `observed_at` and free-text
   display `fields`. It has no structured contract type or posting date.
-- `country` is an ISO 3166-1 alpha-2 code, or `""` when the source names no known country. The
-  schema converts the Business France names (`CANADA`) of older messages to codes. The collector
-  and Discord databases store only codes: a CHECK constraint refuses any other `payload.offer.country`,
-  and the `iso_country` migrations converted the rows stored before.
+- `country` is an ISO 3166-1 alpha-2 code, or `""` when the source names no known country. A code
+  that no country has (`XX`) is unknown too; Business France's withdrawn `AN` (Antilles
+  néerlandaises) stays. The schema converts the Business France names (`CANADA`, `États-Unis`) of
+  older messages to codes. The collector and Discord databases store only known codes: a CHECK
+  constraint refuses a country outside `COUNTRY_CODES` and `""`, for `payload.offer.country` and
+  for each of `payload.offer.locations`, and a place of `locations` without a country. The `iso_country` migrations converted the rows stored
+  before with the same rules.
 - `city` is the city alone, or `""`. Collectors drop the region and country parts that sources add
-  (`DALLAS -TX-`, `US, CA, Santa Clara`). Names in capitals become title case. Names are not
-  translated: Business France writes `Londres` and `Munich`, Workday boards write `London` and `München`.
+  (`DALLAS -TX-`, `US, CA, Santa Clara`) and the word `Remote`. Names in capitals become title case.
+  Names are not translated: Business France writes `Londres` and `Munich`, Workday boards write
+  `London` and `München`. Offers published before this rule keep the city as the source wrote it.
+- A Workday location is free text, so its country is a best guess. The country comes first or
+  last (`Israel, Yokneam`, `Salvador, Brazil`), and the collector reads the last part first.
+  `Georgia` and `CA` name a US state or a country: on a US job they are states, except a leading
+  code on a board that starts locations with the country (`US, CA, Santa Clara`). On a job in
+  another country, they are a country at the start and give `""` at the end. On a job without a
+  country code, they give `""` (see `apps/collector-workday/src/location.ts`). The collector logs
+  a warning for each offer with such an unknown country.
 - `country` and `city` are the primary location. `locations` lists every place of the offer, the
   primary one first, each with an ISO country and a city. A Workday job can span several countries
   (`France, Remote` and `Spain, Remote`); Business France offers have one place. A message without

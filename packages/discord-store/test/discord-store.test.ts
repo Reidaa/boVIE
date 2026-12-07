@@ -1,7 +1,14 @@
-import { toPayload } from "@bovie/offer-events";
+import { type OfferPayload, parseOfferEvent, toPayload } from "@bovie/offer-events";
 import type { DatabaseConfig } from "@bovie/postgres-common";
 import { upgradeSchema } from "@bovie/postgres-common/migrate";
-import { describeWithPostgres, legacyPayload, migrationsUpTo, sampleEvent, testDatabases } from "@bovie/test-support";
+import {
+  describeWithPostgres,
+  LEGACY_COUNTRIES,
+  legacyPayload,
+  migrationsUpTo,
+  sampleEvent,
+  testDatabases,
+} from "@bovie/test-support";
 import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { inbox, markDelivered, record } from "../src/index.ts";
@@ -20,10 +27,9 @@ function upgradeTo(tag: string) {
 }
 
 describeWithPostgres("discord store", () => {
-  test("stored country names become ISO codes", async () => {
+  test("stored countries become the codes that the event parser reads", async () => {
     const { db, config } = await createDatabase(upgradeTo("0001_delivered_at"));
-    const stored = { CANADA: "CA", "ETATS-UNIS": "US", "N/A": "", FR: "FR" };
-    for (const [index, country] of Object.keys(stored).entries()) {
+    for (const [index, country] of Object.keys(LEGACY_COUNTRIES).entries()) {
       const payload = legacyPayload(`offer-${index}`, country);
       await db.insert(inbox).values({ eventId: payload.event_id, payload, receivedAt: new Date() });
     }
@@ -31,14 +37,67 @@ describeWithPostgres("discord store", () => {
     const rows = await db.execute<{ country: string }>(
       sql`SELECT payload->'offer'->>'country' AS country FROM inbox ORDER BY payload->>'source_offer_id'`,
     );
-    expect(rows.map((row) => row.country)).toEqual(Object.values(stored));
+    expect(rows.map((row) => row.country)).toEqual(Object.values(LEGACY_COUNTRIES));
   });
 
-  test("the database refuses a country that is not an ISO code", async () => {
+  test("a migrated offer with several places gets each place as the event parser reads it", async () => {
+    const { db, config } = await createDatabase(upgradeTo("0001_delivered_at"));
+    const legacy = legacyPayload("ABC", "CANADA");
+    const payload = {
+      ...legacy,
+      offer: {
+        ...legacy.offer,
+        locations: [
+          { country: "CANADA", city: "Paris" },
+          { country: "États-Unis", city: "New\u00a0York" },
+          { country: "N/A", city: "N/A" },
+        ],
+      },
+    };
+    await db.insert(inbox).values({ eventId: payload.event_id, payload, receivedAt: new Date() });
+    await upgrade(config);
+    const [row] = await db.select().from(inbox);
+    expect(row?.payload).toEqual(toPayload(parseOfferEvent(JSON.stringify(payload))));
+    expect(row?.payload.offer.locations).toEqual([
+      { country: "CA", city: "Paris" },
+      { country: "US", city: "New York" },
+      { country: "", city: "" },
+    ]);
+  });
+
+  test.each(["CANADA", "XX"])("the database refuses the country %j", async (country) => {
     const { db } = await createDatabase(upgrade);
-    const payload = legacyPayload("ABC", "CANADA");
+    const payload = legacyPayload("ABC", country);
     await expect(
       db.insert(inbox).values({ eventId: payload.event_id, payload, receivedAt: new Date() }),
+    ).rejects.toHaveProperty("cause.code", "23514");
+  });
+
+  test.each([
+    ["no country", (offer: OfferPayload["offer"]) => ({ ...offer, country: undefined })],
+    [
+      "an unknown country in a second place",
+      (offer: OfferPayload["offer"]) => ({
+        ...offer,
+        locations: [
+          { country: offer.country, city: offer.city },
+          { country: "XX", city: "" },
+        ],
+      }),
+    ],
+    [
+      "no country in a second place",
+      (offer: OfferPayload["offer"]) => ({
+        ...offer,
+        locations: [{ country: offer.country, city: offer.city }, { city: "Madrid" }],
+      }),
+    ],
+  ])("the database refuses an offer with %s", async (_, change) => {
+    const { db } = await createDatabase(upgrade);
+    const payload = toPayload(sampleEvent());
+    const changed = { ...payload, offer: change(payload.offer) } as OfferPayload;
+    await expect(
+      db.insert(inbox).values({ eventId: payload.event_id, payload: changed, receivedAt: new Date() }),
     ).rejects.toHaveProperty("cause.code", "23514");
   });
 

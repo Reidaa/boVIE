@@ -15,6 +15,8 @@ import {
   type OfferEventInput,
   parseOfferEvent,
   serializeOfferEvent,
+  titleCase,
+  toPayload,
   truncate,
 } from "../src/index.ts";
 
@@ -122,9 +124,17 @@ test.each([
   ["ETATS-UNIS", "US"],
   ["TCHEQUIE / REPUBLIQUE TCHEQUE", "CZ"],
   ["États-Unis", "US"],
+  ["ISRAEL", "IL"],
+  // A code that Business France still uses after ISO withdrew it.
+  ["AN", "AN"],
+  // A code that ISO leaves to users, and Business France and Workday use for Kosovo.
+  ["XK", "XK"],
   ["N/A", ""],
   ["", ""],
   ["Atlantis", ""],
+  // Two letters that no country has.
+  ["XX", ""],
+  ["zz", ""],
 ])("country %j is stored as %j", (country, code) => {
   expect(withPlace({ country }).country).toBe(code);
 });
@@ -142,6 +152,12 @@ test("country names are in French", () => {
   expect(countryName("ES")).toBe("Espagne");
   expect(countryName("US")).toBe("États-Unis");
   expect(countryName("")).toBe("");
+  // ICU names the withdrawn code after Curaçao, one of its five islands.
+  expect(countryName("AN")).toBe("Antilles néerlandaises");
+});
+
+test.each(["XX", "N/A"])("an unknown code %j has no country name", (code) => {
+  expect(countryName(code)).toBe("");
 });
 
 test("truncation counts characters like the limits", () => {
@@ -188,10 +204,24 @@ test("several locations survive serialization", () => {
       ],
     },
   });
+  expect(toPayload(event()).offer.locations).toBeUndefined();
+  expect(toPayload(original).offer.locations).toEqual(original.offer.locations);
   expect(parseOfferEvent(serializeOfferEvent(original)).offer.locations).toEqual(original.offer.locations);
 });
 
 test("serialization round-trips", () => {
   const original = event();
   expect(parseOfferEvent(serializeOfferEvent(original))).toEqual(original);
+});
+
+test.each([
+  ["SAINT-DENIS", "Saint-Denis"],
+  ["L'AQUILA", "L'Aquila"],
+  ["ÉVRY-COURCOURONNES", "Évry-Courcouronnes"],
+  ["NEW YORK (NY)", "New York (Ny)"],
+  ["FRANKFURT (MAIN)", "Frankfurt (Main)"],
+  ["FRANCFORT/MAIN", "Francfort/Main"],
+  ["WASHINGTON D.C.", "Washington D.C."],
+])("titleCase(%j) is %j", (value, expected) => {
+  expect(titleCase(value)).toBe(expected);
 });

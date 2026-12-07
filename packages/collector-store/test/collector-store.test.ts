@@ -4,13 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { upgrade as upgradeDiscord } from "@bovie/discord-store/migrations";
 import type { OfferEvent } from "@bovie/offer-events";
-import { contentHash } from "@bovie/offer-events";
+import { contentHash, type OfferPayload, parseOfferEvent, toPayload } from "@bovie/offer-events";
 import { type DatabaseConfig, openDatabase } from "@bovie/postgres-common";
 import { upgradeSchema } from "@bovie/postgres-common/migrate";
 import {
   adminConfig,
   describeWithPostgres,
   dropDatabase,
+  LEGACY_COUNTRIES,
   legacyPayload,
   migrationsUpTo,
   sampleEvent,
@@ -24,42 +25,129 @@ import { MIGRATIONS_FOLDER, upgrade } from "../src/migrations.ts";
 
 const createDatabase = testDatabases();
 
+/** A row of the offers table for `payload`, with a content hash that no offer has. */
+function offerRow(payload: OfferPayload) {
+  return {
+    sourceOfferId: payload.source_offer_id,
+    observedAt: new Date(payload.observed_at),
+    eventId: payload.event_id,
+    payload,
+    contentHash: "0".repeat(64),
+    lastSeenAt: new Date(),
+  };
+}
+
 describeWithPostgres("collector store", () => {
-  test("stored country names become ISO codes", async () => {
-    const { db, config } = await createDatabase((config) =>
-      upgradeSchema(config, migrationsUpTo(MIGRATIONS_FOLDER, "0000_initial")),
-    );
-    const stored = { CANADA: "CA", "ETATS-UNIS": "US", "N/A": "", FR: "FR" };
-    for (const [index, country] of Object.keys(stored).entries()) {
-      const payload = legacyPayload(`offer-${index}`, country);
-      await db.insert(offers).values({
-        sourceOfferId: payload.source_offer_id,
-        observedAt: new Date(payload.observed_at),
-        eventId: payload.event_id,
-        payload,
-        contentHash: "0".repeat(64),
-        lastSeenAt: new Date(),
-      });
+  const upgradeToInitial = (config: DatabaseConfig) =>
+    upgradeSchema(config, migrationsUpTo(MIGRATIONS_FOLDER, "0000_initial"));
+
+  test("stored countries become the codes that the event parser reads", async () => {
+    const { db, config } = await createDatabase(upgradeToInitial);
+    for (const [index, country] of Object.keys(LEGACY_COUNTRIES).entries()) {
+      await db.insert(offers).values(offerRow(legacyPayload(`offer-${index}`, country)));
     }
     await upgrade(config);
     const rows = await db.execute<{ id: string; country: string }>(
       sql`SELECT source_offer_id AS id, payload->'offer'->>'country' AS country FROM offers ORDER BY 1`,
     );
-    expect(rows.map((row) => row.country)).toEqual(Object.values(stored));
+    expect(rows.map((row) => row.country)).toEqual(Object.values(LEGACY_COUNTRIES));
+    const parsed = Object.keys(LEGACY_COUNTRIES).map(
+      (country) => parseOfferEvent(JSON.stringify(legacyPayload("ABC", country))).offer.country,
+    );
+    expect(parsed).toEqual(Object.values(LEGACY_COUNTRIES));
   });
 
-  test("the database refuses a country that is not an ISO code", async () => {
-    const { db } = await createDatabase(upgrade);
-    const payload = legacyPayload("ABC", "CANADA");
-    const row = {
-      sourceOfferId: payload.source_offer_id,
-      observedAt: new Date(payload.observed_at),
-      eventId: payload.event_id,
-      payload,
-      contentHash: "0".repeat(64),
-      lastSeenAt: new Date(),
+  test.each([
+    [" N/A ", ""],
+    // JavaScript's \s matches a non-breaking space and an em space; PostgreSQL's may not.
+    ["New\u00a0York\u2003", "New York"],
+  ])(
+    "a migrated offer in city %j gets the payload and content hash that the event parser gives",
+    async (city, cleaned) => {
+      const { db, config } = await createDatabase(upgradeToInitial);
+      const legacy = legacyPayload("ABC", "Côte d'Ivoire");
+      const payload = {
+        ...legacy,
+        offer: {
+          ...legacy.offer,
+          // Characters that JSON escapes, or that need more than one UTF-16 unit.
+          title: 'Ingénieur "R&D"\n\t\u0001 \\ 😀',
+          city,
+          fields: [
+            { name: "Lieu", value: "Abidjan", inline: false },
+            { name: "Pays", value: "Côte d'Ivoire", inline: true },
+          ],
+        },
+      };
+      await db.insert(offers).values(offerRow(payload));
+      await upgrade(config);
+      const [row] = await db.select().from(offers);
+      const parsed = parseOfferEvent(JSON.stringify(payload));
+      expect(row?.payload).toEqual(toPayload(parsed));
+      expect(row?.payload.offer).toMatchObject({ country: "CI", city: cleaned });
+      expect(row?.contentHash).toBe(contentHash(parsed.offer));
+    },
+  );
+
+  test("a migrated offer with several places gets each place and the content hash that the event parser gives", async () => {
+    const { db, config } = await createDatabase(upgradeToInitial);
+    const legacy = legacyPayload("ABC", "CANADA");
+    const payload = {
+      ...legacy,
+      offer: {
+        ...legacy.offer,
+        locations: [
+          { country: "CANADA", city: "Paris" },
+          { country: "États-Unis", city: "New\u00a0York" },
+          { country: "N/A", city: "N/A" },
+        ],
+      },
     };
-    await expect(db.insert(offers).values(row)).rejects.toHaveProperty("cause.code", "23514");
+    await db.insert(offers).values(offerRow(payload));
+    await upgrade(config);
+    const [row] = await db.select().from(offers);
+    const parsed = parseOfferEvent(JSON.stringify(payload));
+    expect(row?.payload).toEqual(toPayload(parsed));
+    expect(row?.payload.offer.locations).toEqual([
+      { country: "CA", city: "Paris" },
+      { country: "US", city: "New York" },
+      { country: "", city: "" },
+    ]);
+    expect(row?.contentHash).toBe(contentHash(parsed.offer));
+  });
+
+  test.each(["CANADA", "XX"])("the database refuses the country %j", async (country) => {
+    const { db } = await createDatabase(upgrade);
+    await expect(db.insert(offers).values(offerRow(legacyPayload("ABC", country)))).rejects.toHaveProperty(
+      "cause.code",
+      "23514",
+    );
+  });
+
+  test.each([
+    ["no country", (offer: OfferPayload["offer"]) => ({ ...offer, country: undefined })],
+    [
+      "an unknown country in a second place",
+      (offer: OfferPayload["offer"]) => ({
+        ...offer,
+        locations: [
+          { country: offer.country, city: offer.city },
+          { country: "XX", city: "" },
+        ],
+      }),
+    ],
+    [
+      "no country in a second place",
+      (offer: OfferPayload["offer"]) => ({
+        ...offer,
+        locations: [{ country: offer.country, city: offer.city }, { city: "Madrid" }],
+      }),
+    ],
+  ])("the database refuses an offer with %s", async (_, change) => {
+    const { db } = await createDatabase(upgrade);
+    const payload = toPayload(sampleEvent());
+    const changed = { ...payload, offer: change(payload.offer) } as OfferPayload;
+    await expect(db.insert(offers).values(offerRow(changed))).rejects.toHaveProperty("cause.code", "23514");
   });
 
   test("recorded offers keep content hash and sightings", async () => {
