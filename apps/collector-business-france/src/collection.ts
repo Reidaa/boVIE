@@ -14,12 +14,8 @@ import { displayFields } from "./display.ts";
 import { type Job, jobCity, jobCountry } from "./job.ts";
 import type { SearchParameters } from "./search.ts";
 
-/** The discovery event of a Business France offer. An unknown country is logged and sent as "". */
+/** The discovery event of a Business France offer. An unknown country is sent as "". */
 export function normalize(job: Job): OfferEvent {
-  const country = jobCountry(job);
-  if (!country) {
-    logger.warn("Business France offer %s has an unknown country %j; sending it without one", job.id, job.countryId);
-  }
   return createOfferEvent({
     type: "discovered",
     source: "business_france",
@@ -27,7 +23,7 @@ export function normalize(job: Job): OfferEvent {
     offer: {
       title: truncate(job.missionTitle, 256),
       organization: job.organizationName,
-      country,
+      country: jobCountry(job),
       city: jobCity(job),
       url: `https://mon-vie-via.businessfrance.fr/offres/${job.id}`,
       fields: displayFields(job),

@@ -1,9 +1,8 @@
-import { logger } from "@bovie/cli-common";
 import { checkpoints, MAX_SILENCE_MS, offers, SourceSilent } from "@bovie/collector-store";
 import { upgrade } from "@bovie/collector-store/migrations";
 import type { OfferEvent } from "@bovie/offer-events";
 import { describeWithPostgres, testDatabases } from "@bovie/test-support";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { collect, normalize } from "../src/collection.ts";
 import type { Job } from "../src/job.ts";
 import { searchParameters } from "../src/search.ts";
@@ -139,12 +138,8 @@ test.each([
   expect(normalize({ ...job(1), cityName }).offer.city).toBe(city);
 });
 
-test.each([null, "", "XX"])("business france warns about the unknown country %j", (countryId) => {
-  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
-  const event = normalize({ ...job(1), countryId });
-  expect(event.offer.country).toBe("");
-  expect(warn).toHaveBeenCalledOnce();
-  warn.mockRestore();
+test.each([null, "", "XX"])("business france sends an unknown country %j as none", (countryId) => {
+  expect(normalize({ ...job(1), countryId }).offer.country).toBe("");
 });
 
 test("business france long display values are truncated", () => {

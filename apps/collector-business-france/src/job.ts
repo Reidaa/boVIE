@@ -52,7 +52,10 @@ export function parseJob(data: unknown): Job {
   return jobSchema.parse(data);
 }
 
-/** The offer's ISO country code, or "" when Business France sends no known country. */
+/**
+ * The offer's ISO country code, or "" when Business France sends no known country. The
+ * publisher logs a warning for every offer published with an unknown country.
+ */
 export function jobCountry(job: Pick<Job, "countryId">): string {
   return COUNTRIES.some((country) => country.countryId === job.countryId) ? (job.countryId as string) : "";
 }

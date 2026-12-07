@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@bovie/cli-common": "workspace:*",
     "@bovie/offer-events": "workspace:*",
     "@nats-io/jetstream": "3.5.0",
     "@nats-io/transport-node": "3.5.0"

@@ -358,6 +358,9 @@ importers:
 
   packages/nats-client:
     dependencies:
+      '@bovie/cli-common':
+        specifier: workspace:*
+        version: link:../cli-common
       '@bovie/offer-events':
         specifier: workspace:*
         version: link:../offer-events
@@ -405,6 +408,10 @@ importers:
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15))
 
   tests:
+    dependencies:
+      '@bovie/cli-common':
+        specifier: workspace:*
+        version: link:../packages/cli-common
     devDependencies:
       '@bovie/collector-business-france':
         specifier: workspace:*

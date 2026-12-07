@@ -1,7 +1,9 @@
 /**
  * NATS settings shared by the broker clients: the connection, the OFFERS stream and its
- * consumer names, and the publisher that the collectors use.
+ * consumer names, and the publisher that the collectors use. The publisher warns about offers
+ * with an unknown country, for every collector.
  */
+import { logger } from "@bovie/cli-common";
 import type { OfferEvent, Source } from "@bovie/offer-events";
 import { serializeOfferEvent } from "@bovie/offer-events";
 import {
@@ -127,8 +129,20 @@ export class Publisher implements AsyncDisposable {
     return new Publisher(nc, jetstream(nc, { timeout }), timeout);
   }
 
-  /** Publish one event. Its event ID is the `Nats-Msg-Id`, so the broker drops a republish. */
+  /**
+   * Publish one event. Its event ID is the `Nats-Msg-Id`, so the broker drops a republish.
+   * An offer with a place of unknown country (country "") is published, with a warning, so
+   * every collector reports the source values it could not map to an ISO code.
+   */
   async publish(event: OfferEvent): Promise<void> {
+    if (event.offer.locations.some((place) => !place.country)) {
+      logger.warn(
+        { source: event.source, source_offer_id: event.source_offer_id, url: event.offer.url },
+        "Offer %s from %s has a place with an unknown country",
+        event.source_offer_id,
+        event.source,
+      );
+    }
     await this.#js.publish(subject(event.source), serializeOfferEvent(event), {
       msgID: event.event_id,
       timeout: this.#timeout,

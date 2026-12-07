@@ -20,5 +20,8 @@
     "@bovie/test-support": "workspace:*",
     "@nats-io/jetstream": "3.5.0",
     "@nats-io/transport-node": "3.5.0"
+  },
+  "dependencies": {
+    "@bovie/cli-common": "workspace:*"
   }
 }
