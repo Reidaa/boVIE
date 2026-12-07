@@ -1,10 +1,7 @@
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { toPayload } from "@bovie/offer-events";
 import type { DatabaseConfig } from "@bovie/postgres-common";
 import { upgradeSchema } from "@bovie/postgres-common/migrate";
-import { describeWithPostgres, sampleEvent, testDatabases } from "@bovie/test-support";
+import { describeWithPostgres, legacyPayload, migrationsUpTo, sampleEvent, testDatabases } from "@bovie/test-support";
 import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { inbox, markDelivered, record } from "../src/index.ts";
@@ -18,17 +15,33 @@ function secondsFromNow(seconds: number): Date {
 
 /** An `upgrade` that stops after the migration named `tag`, to test later migrations on old data. */
 function upgradeTo(tag: string) {
-  const folder = mkdtempSync(join(tmpdir(), "bovie-discord-migrations-"));
-  cpSync(MIGRATIONS_FOLDER, folder, { recursive: true });
-  const journalPath = join(folder, "meta", "_journal.json");
-  const journal = JSON.parse(readFileSync(journalPath, "utf8"));
-  const last = journal.entries.findIndex((entry: { tag: string }) => entry.tag === tag);
-  journal.entries = journal.entries.slice(0, last + 1);
-  writeFileSync(journalPath, JSON.stringify(journal));
+  const folder = migrationsUpTo(MIGRATIONS_FOLDER, tag);
   return (config: DatabaseConfig) => upgradeSchema(config, folder);
 }
 
 describeWithPostgres("discord store", () => {
+  test("stored country names become ISO codes", async () => {
+    const { db, config } = await createDatabase(upgradeTo("0001_delivered_at"));
+    const stored = { CANADA: "CA", "ETATS-UNIS": "US", "N/A": "", FR: "FR" };
+    for (const [index, country] of Object.keys(stored).entries()) {
+      const payload = legacyPayload(`offer-${index}`, country);
+      await db.insert(inbox).values({ eventId: payload.event_id, payload, receivedAt: new Date() });
+    }
+    await upgrade(config);
+    const rows = await db.execute<{ country: string }>(
+      sql`SELECT payload->'offer'->>'country' AS country FROM inbox ORDER BY payload->>'source_offer_id'`,
+    );
+    expect(rows.map((row) => row.country)).toEqual(Object.values(stored));
+  });
+
+  test("the database refuses a country that is not an ISO code", async () => {
+    const { db } = await createDatabase(upgrade);
+    const payload = legacyPayload("ABC", "CANADA");
+    await expect(
+      db.insert(inbox).values({ eventId: payload.event_id, payload, receivedAt: new Date() }),
+    ).rejects.toHaveProperty("cause.code", "23514");
+  });
+
   test("a discovery stays due until it is delivered", async () => {
     // A crash between the post and markDelivered redelivers the message; it must still be due.
     const { db } = await createDatabase(upgrade);

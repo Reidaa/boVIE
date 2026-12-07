@@ -11,8 +11,8 @@ import {
   adminConfig,
   describeWithPostgres,
   dropDatabase,
-  firstMigrations,
   legacyPayload,
+  migrationsUpTo,
   sampleEvent,
   testDatabases,
   withAdmin,
@@ -27,7 +27,7 @@ const createDatabase = testDatabases();
 describeWithPostgres("collector store", () => {
   test("stored country names become ISO codes", async () => {
     const { db, config } = await createDatabase((config) =>
-      upgradeSchema(config, firstMigrations(MIGRATIONS_FOLDER, 1)),
+      upgradeSchema(config, migrationsUpTo(MIGRATIONS_FOLDER, "0000_initial")),
     );
     const stored = { CANADA: "CA", "ETATS-UNIS": "US", "N/A": "", FR: "FR" };
     for (const [index, country] of Object.keys(stored).entries()) {

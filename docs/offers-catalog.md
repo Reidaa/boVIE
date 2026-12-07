@@ -16,7 +16,9 @@ user. It owns duplicate removal. The webapp calls it synchronously. Discord deli
 - `OfferEvent` v1 has `title`, `organization`, `country`, `city`, `url`, `observed_at` and free-text
   display `fields`. It has no structured contract type or posting date.
 - `country` is an ISO 3166-1 alpha-2 code, or `""` when the source names no known country. The
-  schema converts the Business France names (`CANADA`) of older messages to codes.
+  schema converts the Business France names (`CANADA`) of older messages to codes. The collector
+  and Discord databases store only codes: a CHECK constraint refuses any other `payload.offer.country`,
+  and the `iso_country` migrations converted the rows stored before.
 - `city` is the city alone, or `""`. Collectors drop the region and country parts that sources add
   (`DALLAS -TX-`, `US, CA, Santa Clara`). Names in capitals become title case. Names are not
   translated: Business France writes `Londres` and `Munich`, Workday boards write `London` and `München`.

@@ -106,15 +106,19 @@ export function legacyPayload(offerId: string, country: string): OfferPayload {
 }
 
 /**
- * A copy of the drizzle-kit `migrationsFolder` that holds only its first `count` migrations.
+ * A copy of the drizzle-kit `migrationsFolder` that ends with the migration named `tag`.
  * Migration tests upgrade a database with it to get an older schema, then with the real folder.
  */
-export function firstMigrations(migrationsFolder: string, count: number): string {
+export function migrationsUpTo(migrationsFolder: string, tag: string): string {
   const folder = mkdtempSync(join(tmpdir(), "bovie-migrations-"));
   cpSync(migrationsFolder, folder, { recursive: true });
   const journalPath = join(folder, "meta", "_journal.json");
-  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: object[] };
-  journal.entries = journal.entries.slice(0, count);
+  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: { tag: string }[] };
+  const last = journal.entries.findIndex((entry) => entry.tag === tag);
+  if (last < 0) {
+    throw new Error(`No migration named ${tag}`);
+  }
+  journal.entries = journal.entries.slice(0, last + 1);
   writeFileSync(journalPath, JSON.stringify(journal));
   return folder;
 }
