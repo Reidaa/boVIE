@@ -35,9 +35,8 @@ export function loadDotEnv(path = ".env"): void {
   }
 }
 
-/** Load `.env` and show debug messages only when `debug` is set. */
+/** Show debug messages only when `debug` is set. */
 export function configureLogging({ debug = false }: { debug?: boolean } = {}): void {
-  loadDotEnv();
   logger.level = debug ? "debug" : "info";
 }
 

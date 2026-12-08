@@ -149,7 +149,7 @@ function locationParts(location: string | null): string[] {
  * ("New York, New York", "Washington") or written twice ("Panama, Panama"), or when `code` is a
  * city-state ("Singapore").
  */
-export function locationCity(location: string | null, code: string): string {
+function locationCity(location: string | null, code: string): string {
   const parts = locationParts(location);
   const isRemote = (part: string) => part.toLowerCase() === "remote";
   let city = parts.filter(
@@ -171,100 +171,102 @@ export function locationCity(location: string | null, code: string): string {
  * country, "" when unknown. `countryFirst` tells whether the primary location starts with its
  * country code ("US, CA, Santa Clara"), so that a leading code names a country, not a state.
  */
-export interface PrimaryLocation {
+interface PrimaryLocation {
   primary: string;
   countryFirst: boolean;
 }
 
 /**
- * The country that `part` names, at the first or the last position of a location: an ISO code,
- * null for a US state that names no country (the location is then in the primary country), "" for
- * a part that names a US state or a country with nothing to tell which, and undefined for any
- * other part. A US job reads such a part as a state, except a leading code on a country-first
- * board. A job in another known country reads it as a country at the first position only.
+ * What a location says about its country: it names the country `code`; it names none, so the
+ * place is in the job's primary country ("Paris", "Nashville, TN" on a US job); or a part may
+ * name a US state or a country and nothing tells which ("Atlanta, Georgia" on a French job).
+ */
+type PlaceCountry = { kind: "country"; code: string } | { kind: "none" } | { kind: "ambiguous" };
+
+const NONE: PlaceCountry = { kind: "none" };
+const AMBIGUOUS: PlaceCountry = { kind: "ambiguous" };
+
+/**
+ * What `part`, at the first or the last position of a location, says about its country, or
+ * undefined when it is not a country or a US state. A part that is both a US state and a country
+ * name or code is read as a state on a US job, except a leading code on a country-first board. A
+ * job in another known country reads it as a country at the first position only.
  */
 function partCountry(
   part: string,
   position: "first" | "last",
   { primary, countryFirst }: PrimaryLocation,
-): string | null | undefined {
-  const country = LOCATION_CODES.has(part) ? part : CODES_BY_COUNTRY_NAME.get(nameKey(part));
+): PlaceCountry | undefined {
+  const code = LOCATION_CODES.has(part) ? part : CODES_BY_COUNTRY_NAME.get(nameKey(part));
+  const named: PlaceCountry | undefined = code === undefined ? undefined : { kind: "country", code };
   if (!isUSState(part)) {
-    return country;
+    return named;
   }
-  if (!country) {
-    return null;
+  if (!named) {
+    return NONE;
   }
-  if (position === "first" && ((countryFirst && part === country) || (primary !== "US" && primary !== ""))) {
-    return country;
+  if (position === "first" && ((countryFirst && part === code) || (primary !== "US" && primary !== ""))) {
+    return named;
   }
-  return primary === "US" ? null : "";
+  return primary === "US" ? NONE : AMBIGUOUS;
 }
 
 /**
- * The country that a Workday `location` names, "" when a part may name a US state or a country
- * and nothing tells which ("Atlanta, Georgia" on a French job), or null when it names no country
- * ("Paris", "Nashville, TN"). A location has its country first ("Israel, Yokneam",
- * "Australia, WA, Perth") or last ("Salvador, Brazil", "Lebanon, NH, United States"), and regions
- * in between. So the last part decides first, then the first part (see `partCountry`): a country
- * name or code names the country, and a US state names none ("Lebanon, NH" on a US job).
- * `jobLocations` reads additional locations with it; `primaryCountry` reads the primary one when
- * Workday gives no country code.
+ * What a Workday `location` says about its country. A location has its country first ("Israel,
+ * Yokneam", "Australia, WA, Perth") or last ("Salvador, Brazil", "Lebanon, NH, United States"),
+ * and regions in between. So the last part decides first, then the first part (see
+ * `partCountry`). A location that neither part decides names no country.
  */
-export function locationCountry(location: string, primaryLocation: PrimaryLocation): string | null {
+function locationCountry(location: string | null, primaryLocation: PrimaryLocation): PlaceCountry {
   const [first, ...rest] = locationParts(location);
   const last = rest.at(-1);
-  const country = last === undefined ? undefined : partCountry(last, "last", primaryLocation);
-  if (country !== undefined || first === undefined) {
-    return country ?? null;
-  }
-  return partCountry(first, "first", primaryLocation) ?? null;
-}
-
-/**
- * The job's primary ISO country code, falling back to a country named in `job.location` when
- * `alpha2Code` is absent or unknown. Returns "" when neither names a known country, or when the
- * location may name a US state or a country ("CA, Santa Clara").
- */
-export function primaryCountry(job: Pick<JobDetail, "jobRequisitionLocation" | "location">): string {
   return (
-    countryCode(job.jobRequisitionLocation?.country?.alpha2Code ?? "") ||
-    (job.location ? (locationCountry(job.location, { primary: "", countryFirst: false }) ?? "") : "")
+    (last === undefined ? undefined : partCountry(last, "last", primaryLocation)) ??
+    (first === undefined ? undefined : partCountry(first, "first", primaryLocation)) ??
+    NONE
   );
 }
 
-function primaryLocationOf(job: Pick<JobDetail, "location">, country: string): PrimaryLocation {
-  return { primary: country, countryFirst: locationParts(job.location)[0] === country };
+/** The job's country and places, and the additional locations whose country is unknown. */
+export interface JobPlaces {
+  /**
+   * Every place, the primary one first. The primary country is an ISO code, or "" when unknown.
+   * Places with the same country and city appear once.
+   */
+  locations: [Location, ...Location[]];
+  /** Additional locations that may name a US state or a country. Their places have country "". */
+  ambiguous: string[];
 }
 
 /**
- * The additional locations of the job whose country `jobLocations` leaves unknown, because a part
- * may name a US state or a country ("Nashville, TN" on a French job). `country` is the job's
- * primary country. The collector logs them.
+ * The job's places. The primary country is Workday's `alpha2Code`, or, when that is absent or
+ * unknown, a country named in `job.location`. Workday gives a country code for the primary
+ * location only, so each additional location takes the country it names, or else the primary one.
  */
-export function ambiguousLocations(
-  job: Pick<JobDetail, "location" | "additionalLocations">,
-  country: string,
-): string[] {
-  const primaryLocation = primaryLocationOf(job, country);
-  return job.additionalLocations.filter((location) => locationCountry(location, primaryLocation) === "");
-}
-
-/**
- * The job's places, the primary one first. Workday gives a country code for the primary
- * location only, so each additional location takes the country it names, or else the primary
- * one. Places with the same country and city appear once.
- */
-export function jobLocations(job: Pick<JobDetail, "location" | "additionalLocations">, country: string): Location[] {
-  const primaryLocation = primaryLocationOf(job, country);
-  const places = [{ country, city: locationCity(job.location, country) }];
+export function jobPlaces(
+  job: Pick<JobDetail, "jobRequisitionLocation" | "location" | "additionalLocations">,
+): JobPlaces {
+  const country = countryCode(job.jobRequisitionLocation?.country?.alpha2Code ?? "") || namedCountry(job.location);
+  const primaryLocation = { primary: country, countryFirst: locationParts(job.location)[0] === country };
+  const primary = { country, city: locationCity(job.location, country) };
+  const others: Location[] = [];
+  const ambiguous: string[] = [];
   for (const location of job.additionalLocations) {
-    const code = locationCountry(location, primaryLocation) ?? country;
-    places.push({ country: code, city: locationCity(location, code) });
+    const named = locationCountry(location, primaryLocation);
+    if (named.kind === "ambiguous") {
+      ambiguous.push(location);
+    }
+    const code = named.kind === "country" ? named.code : named.kind === "none" ? country : "";
+    others.push({ country: code, city: locationCity(location, code) });
   }
-  const seen = new Set<string>();
-  return places.filter((place) => {
-    const key = `${place.country}\n${place.city}`;
-    return !seen.has(key) && seen.add(key);
-  });
+  const key = (place: Location) => `${place.country}\n${place.city}`;
+  const seen = new Set([key(primary)]);
+  const extra = others.filter((place) => !seen.has(key(place)) && seen.add(key(place)));
+  return { locations: [primary, ...extra], ambiguous };
+}
+
+/** The country that the primary `location` names, read without a known country; "" if none. */
+function namedCountry(location: string | null): string {
+  const named = locationCountry(location, { primary: "", countryFirst: false });
+  return named.kind === "country" ? named.code : "";
 }

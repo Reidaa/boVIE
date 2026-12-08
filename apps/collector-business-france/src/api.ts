@@ -43,6 +43,11 @@ export class HttpStatusError extends HttpError {
   }
 }
 
+/** Business France answered with a well-formed response that does not fit the request. */
+export class UnexpectedResponse extends Error {
+  override name = "UnexpectedResponse";
+}
+
 /** Throw HttpStatusError unless the status is 2xx. */
 export function raiseForStatus(response: Response): Response {
   if (!response.ok) {
@@ -120,37 +125,28 @@ export class BusinessFranceApi {
     return response;
   }
 
-  /** The offer, or null when it was removed after the search listed it. */
+  /**
+   * The offer, or null when it was removed after the search listed it. Throws HttpError, and
+   * UnexpectedResponse for the details of another offer: the collector would publish that offer
+   * in place of this one, and `publishPage` would refuse it when its page did not list it.
+   */
   async getFromId(offerId: number): Promise<Job | null> {
-    let response: Response;
-    try {
-      response = await this.request("GET", `/details/${offerId}`);
-      if (response.status === 404 || response.status === 410) {
-        logger.warn("Business France offer %s is gone; skipping it", offerId);
-        return null;
-      }
-      raiseForStatus(response);
-    } catch (error) {
-      if (error instanceof HttpError) {
-        logger.error({ err: error }, "Failed to fetch Business France offer %s", offerId);
-      }
-      throw error;
+    const response = await this.request("GET", `/details/${offerId}`);
+    if (response.status === 404 || response.status === 410) {
+      logger.warn("Business France offer %s is gone; skipping it", offerId);
+      return null;
     }
-    return parseJob(await response.json());
+    const job = parseJob(await raiseForStatus(response).json());
+    if (job.id !== offerId) {
+      throw new UnexpectedResponse("Business France details identity does not match its offer");
+    }
+    return job;
   }
 
-  /** The IDs of one page of search results. */
+  /** The IDs of one page of search results. Throws HttpError. */
   async searchIds(params: SearchParameters): Promise<number[]> {
     logger.debug("Searching offers with parameters: %j", params);
-    let response: Response;
-    try {
-      response = raiseForStatus(await this.request("POST", "/search", { json: params }));
-    } catch (error) {
-      if (error instanceof HttpError) {
-        logger.error({ err: error }, "Failed to search Business France offers");
-      }
-      throw error;
-    }
+    const response = raiseForStatus(await this.request("POST", "/search", { json: params }));
     return searchResponse.parse(await response.json()).result.map((result) => result.id);
   }
 }

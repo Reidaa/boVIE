@@ -1,27 +1,17 @@
 /**
- * Lookups in the Business France country list. The CLI and `config.ts` use them to turn
- * country and zone names into the country IDs that a search sends.
+ * Lookups in the Business France country list. The CLI uses them to turn country and zone
+ * names into the country IDs that a search sends.
  */
 import { COUNTRIES } from "./country-data.ts";
 import { ZONES } from "./geozone.ts";
 
-/** The IDs of the countries in geographic zone `zoneId`. */
-export function getCountriesIdByGeographicZone(zoneId: number | string): string[] {
-  const zone = String(zoneId);
-  return [...(ZONES.find((candidate) => candidate.geographicZoneId === zone)?.countryIds ?? [])];
-}
+/** Country IDs by lower-case name. The keys are the `--country` choices. */
+export const COUNTRY_IDS: ReadonlyMap<string, string> = new Map(
+  COUNTRIES.map((country) => [country.countryNameEn.toLowerCase(), country.countryId]),
+);
 
-/** The country names, in the API's upper case. */
-export function getCountryNames(): string[] {
-  return COUNTRIES.map((country) => country.countryNameEn);
-}
-
-export function getCountryIds(): string[] {
-  return COUNTRIES.map((country) => country.countryId);
-}
-
-/** The ID of the country named `name` (case-insensitive), or null. */
-export function getCountryCodeFromName(name: string): string | null {
-  const lower = name.toLowerCase();
-  return COUNTRIES.find((country) => country.countryNameEn.toLowerCase() === lower)?.countryId ?? null;
+/** The IDs of the countries in the zones `zoneIds`. */
+export function countriesInZones(zoneIds: Iterable<string>): string[] {
+  const zones = new Set(zoneIds);
+  return ZONES.filter((zone) => zones.has(zone.geographicZoneId)).flatMap((zone) => zone.countryIds);
 }

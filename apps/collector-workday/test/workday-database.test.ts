@@ -50,7 +50,7 @@ describeWithPostgres("collection with the collector database", () => {
     ).rejects.toThrow(CollectionFailed);
     expect(published).toHaveLength(20);
     expect(await db.$count(offers)).toBe(20);
-    expect((await db.select({ offset: checkpoints.offset }).from(checkpoints))[0]?.offset).toBe(0);
+    expect(await db.$count(checkpoints)).toBe(1);
   });
 
   test("failed detail does not commit the page", async () => {

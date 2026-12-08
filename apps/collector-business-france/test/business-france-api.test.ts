@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { BusinessFranceApi, HttpStatusError, PUBLIC_OFFERS_URL } from "../src/api.ts";
+import { BusinessFranceApi, HttpStatusError, PUBLIC_OFFERS_URL, UnexpectedResponse } from "../src/api.ts";
 import { searchParameters } from "../src/search.ts";
 
 type Handler = (request: Request) => Response | Promise<Response>;
@@ -96,4 +96,36 @@ test.each([404, 410])("an offer removed before its details are read is null (%i)
 test("other detail failures fail the run", async () => {
   const client = api(() => new Response(null, { status: 503 }), "key");
   await expect(client.getFromId(9)).rejects.toThrow(HttpStatusError);
+});
+
+/** A details response for the offer `id`, with the fields the collector reads. */
+function details(id: number) {
+  return {
+    id,
+    missionTitle: "Engineer",
+    organizationName: "Example",
+    countryId: "CA",
+    cityName: "Montreal",
+    cityAffectation: "Montreal",
+    missionStartDate: "2026-06-01",
+    missionEndDate: "2027-06-01",
+    creationDate: "2026-05-01",
+    missionDuration: 12,
+    activitySectorN1: "Tech",
+    indemnite: 2500,
+    contactEmail: null,
+    contactName: null,
+    specializations: null,
+  };
+}
+
+test("details of the requested offer are returned", async () => {
+  const client = api(() => Response.json(details(9)), "key");
+  expect((await client.getFromId(9))?.id).toBe(9);
+});
+
+test("details of another offer fail the run", async () => {
+  // The collector would publish offer 12 in place of offer 9 and never publish offer 9.
+  const client = api(() => Response.json(details(12)), "key");
+  await expect(client.getFromId(9)).rejects.toThrow(UnexpectedResponse);
 });

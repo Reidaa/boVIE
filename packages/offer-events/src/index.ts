@@ -2,9 +2,11 @@
  * The OfferEvent schema that every app exchanges over the `offers.*.v1` NATS subjects.
  *
  * Collectors build events with `createOfferEvent` and send `serializeOfferEvent(event)`.
- * Consumers read messages with `parseOfferEvent`. Field names are the wire names, so the
- * JSON and the TypeScript types match one to one.
+ * Consumers read messages with `parseOfferEvent`. Field names are the wire names. One
+ * difference: the wire offer repeats its primary place as `country` and `city`, for messages
+ * sent before offers had several places; the parsed offer keeps it only in `locations[0]`.
  */
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { v5 as uuidv5 } from "uuid";
 import { z } from "zod";
@@ -74,6 +76,26 @@ const CODES_BY_NAME = new Map(Object.entries(LEGACY_COUNTRY_NAMES).map(([name, c
  * The stores' CHECK constraints accept these codes and "".
  */
 export const COUNTRY_CODES: ReadonlySet<string> = new Set([...ISO_COUNTRY_CODES, "AN", "XK"].sort());
+
+/**
+ * The SQL condition of each store's CHECK constraint on stored payloads: the primary country and
+ * the country of every place in `locations` are in COUNTRY_CODES, or "". It mirrors what the
+ * parser writes, so a store holds only payloads that parse back to the same countries. `table`
+ * and `column` name the jsonb column of the payload; the result qualifies it as drizzle-kit does
+ * in migrations, so the constraint text stays the same.
+ */
+export function payloadCountriesCheck({ table, column }: { table: string; column: string }): string {
+  assert.match(table, /^[a-z_]+$/, "table must be a lower-case SQL identifier");
+  assert.match(column, /^[a-z_]+$/, "column must be a lower-case SQL identifier");
+  const payload = `"${table}"."${column}"`;
+  const known = `'${JSON.stringify(["", ...COUNTRY_CODES])}'::jsonb`;
+  const placeCountries = `jsonb_path_query_array(${payload}, '$.offer.locations[*].country')`;
+  return (
+    `(jsonb_build_array(${payload}->'offer'->'country') || ${placeCountries}) <@ ${known}` +
+    ` AND jsonb_array_length(${placeCountries}) = ` +
+    `jsonb_array_length(COALESCE(${payload}->'offer'->'locations', '[]'::jsonb))`
+  );
+}
 
 /**
  * The country code of `value`, or "" when it names no known country. `value` is a code in any
@@ -151,12 +173,16 @@ const offerDetails = z
      */
     locations: z.array(location).optional(),
   })
-  .transform(({ locations, ...offer }) => ({
-    ...offer,
-    locations: locations?.length ? locations : [{ country: offer.country, city: offer.city }],
-  }))
-  .refine((offer) => offer.locations[0]?.country === offer.country && offer.locations[0]?.city === offer.city, {
-    message: "The first location must be the primary country and city",
+  // The wire keeps `country` and `city` beside `locations` for messages sent before offers had
+  // several places. The parsed offer keeps the primary place in one spot only: `locations[0]`.
+  .transform(({ country, city, locations, ...offer }, context) => {
+    const primary = locations?.[0] ?? { country, city };
+    if (primary.country !== country || primary.city !== city) {
+      context.addIssue({ code: "custom", message: "The first location must be the primary country and city" });
+      return z.NEVER;
+    }
+    const places: [Location, ...Location[]] = [primary, ...(locations?.slice(1) ?? [])];
+    return { ...offer, locations: places };
   });
 
 export type DisplayField = z.output<typeof displayField>;
@@ -176,15 +202,17 @@ export function placesText(locations: readonly Location[]): string {
 
 /**
  * The offer content as a plain object in a fixed field order, so its JSON and hash are stable.
- * `locations` appears only when the offer has extra places: an offer with one place keeps the
- * JSON, and so the hash and the `updated` event IDs, that it had before offers had several places.
+ * `country` and `city` repeat the primary place. `locations` appears only when the offer has
+ * extra places: an offer with one place keeps the JSON, and so the hash and the `updated` event
+ * IDs, that it had before offers had several places.
  */
 function offerPayload(offer: OfferDetails) {
+  const [primary] = offer.locations;
   return {
     title: offer.title,
     organization: offer.organization,
-    country: offer.country,
-    city: offer.city,
+    country: primary.country,
+    city: primary.city,
     url: offer.url,
     fields: offer.fields.map(({ name, value, inline }) => ({ name, value, inline })),
     ...(offer.locations.length > 1 && { locations: offer.locations.map(({ country, city }) => ({ country, city })) }),

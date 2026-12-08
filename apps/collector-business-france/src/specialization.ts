@@ -131,16 +131,10 @@ export const SPECIALIZATIONS: readonly Specialization[] = [
   },
 ];
 
-/** The English specialization names in lower case. */
-export function getSpecializationNames(): string[] {
-  return SPECIALIZATIONS.map((specialization) => specialization.specializationLabelEn.toLowerCase());
-}
-
-/** The ID of the specialization named `name` (case-insensitive, surrounding spaces ignored), or null. */
-export function getSpecializationIdFromName(name: string): string | null {
-  const normalized = name.trim().toLowerCase();
-  return (
-    SPECIALIZATIONS.find((specialization) => specialization.specializationLabelEn.toLowerCase() === normalized)
-      ?.specializationId ?? null
-  );
-}
+/** Specialization IDs by lower-case English name. The keys are the `--specialization` choices. */
+export const SPECIALIZATION_IDS: ReadonlyMap<string, string> = new Map(
+  SPECIALIZATIONS.map((specialization) => [
+    specialization.specializationLabelEn.toLowerCase(),
+    specialization.specializationId,
+  ]),
+);

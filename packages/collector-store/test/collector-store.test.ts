@@ -20,10 +20,13 @@ import {
 } from "@bovie/test-support";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, expect, test } from "vitest";
-import { checkpoints, offers, recordPage, requireRecentResults, SourceSilent, seen } from "../src/index.ts";
+import { checkpoints, offers, publishPage, requireRecentResults, SourceSilent, seen } from "../src/index.ts";
 import { MIGRATIONS_FOLDER, upgrade } from "../src/migrations.ts";
 
 const createDatabase = testDatabases();
+
+/** A publisher for pages whose publishing the test does not check. */
+const ignore = async () => {};
 
 /** A row of the offers table for `payload`, with a content hash that no offer has. */
 function offerRow(payload: OfferPayload) {
@@ -52,7 +55,7 @@ describeWithPostgres("collector store", () => {
     );
     expect(rows.map((row) => row.country)).toEqual(Object.values(LEGACY_COUNTRIES));
     const parsed = Object.keys(LEGACY_COUNTRIES).map(
-      (country) => parseOfferEvent(JSON.stringify(legacyPayload("ABC", country))).offer.country,
+      (country) => parseOfferEvent(JSON.stringify(legacyPayload("ABC", country))).offer.locations[0].country,
     );
     expect(parsed).toEqual(Object.values(LEGACY_COUNTRIES));
   });
@@ -153,8 +156,16 @@ describeWithPostgres("collector store", () => {
   test("recorded offers keep content hash and sightings", async () => {
     const { db } = await createDatabase(upgrade);
     const discovered = sampleEvent();
-    await recordPage(db, [discovered], [discovered.source_offer_id], "scan", 1);
-    await recordPage(db, [discovered, sampleEvent("abc")], ["ABC", "abc"], "scan", 2);
+    await publishPage(db, ignore, {
+      events: [discovered],
+      observed: [discovered.source_offer_id],
+      scan: "scan",
+    });
+    await publishPage(db, ignore, {
+      events: [discovered, sampleEvent("abc")],
+      observed: ["ABC", "abc"],
+      scan: "scan",
+    });
     expect(await seen(db, "ABC")).toBe(true);
     expect(await seen(db, "abc")).toBe(true);
     expect(await db.$count(offers)).toBe(2);
@@ -167,10 +178,8 @@ describeWithPostgres("collector store", () => {
     const [type] = await db.execute(sql`SELECT jsonb_typeof(payload) AS type FROM offers LIMIT 1`);
     expect(type).toEqual({ type: "object" });
     const firstSighting = offer?.lastSeenAt as Date;
-    const [checkpoint] = await db.select().from(checkpoints).where(eq(checkpoints.scan, "scan"));
-    expect(checkpoint?.offset).toBe(2);
     await new Promise((resolve) => setTimeout(resolve, 5));
-    await recordPage(db, [], ["ABC", "unrecorded"], "scan", 3);
+    await publishPage(db, ignore, { events: [], observed: ["ABC", "unrecorded"], scan: "scan" });
     const [later] = await db
       .select({ lastSeenAt: offers.lastSeenAt })
       .from(offers)
@@ -179,32 +188,85 @@ describeWithPostgres("collector store", () => {
     expect(await seen(db, "unrecorded")).toBe(false);
   });
 
-  test("a failed page rolls back offers and checkpoint", async () => {
+  test("a page is recorded only after every event is published", async () => {
     const { db } = await createDatabase(upgrade);
-    function* brokenEvents(): Generator<OfferEvent> {
-      yield sampleEvent();
-      throw new Error("interrupted");
-    }
-    await expect(recordPage(db, brokenEvents(), [], "scan", 1)).rejects.toThrow("interrupted");
+    const published: OfferEvent[] = [];
+    const loseSecondAck = async (event: OfferEvent) => {
+      published.push(event);
+      if (published.length === 2) {
+        throw new Error("Lost publish acknowledgment");
+      }
+    };
+    const page = {
+      events: [sampleEvent("ABC"), sampleEvent("abc")],
+      observed: ["ABC", "abc"],
+      scan: "scan",
+    };
+    await expect(publishPage(db, loseSecondAck, page)).rejects.toThrow("Lost publish acknowledgment");
     expect(await db.$count(offers)).toBe(0);
+    expect(await db.$count(checkpoints)).toBe(0);
+    await publishPage(db, async (event) => void published.push(event), page);
+    expect(published.map((event) => event.source_offer_id)).toEqual(["ABC", "abc", "ABC", "abc"]);
+    expect(await db.$count(offers)).toBe(2);
+  });
+
+  test("a page that fails after its offers are written records none of them", async () => {
+    const { db } = await createDatabase(upgrade);
+    // The checkpoint insert runs last; a scan key longer than its varchar(64) column makes it fail.
+    const page = { events: [sampleEvent("ABC")], observed: ["ABC"], scan: "s".repeat(65) };
+    await expect(publishPage(db, ignore, page)).rejects.toThrow();
+    expect(await db.$count(offers)).toBe(0);
+    expect(await db.$count(checkpoints)).toBe(0);
+  });
+
+  test("an event that its page did not list is a programmer error and publishes nothing", async () => {
+    const { db } = await createDatabase(upgrade);
+    const published: OfferEvent[] = [];
+    const page = { events: [sampleEvent("ABC"), sampleEvent("XYZ")], observed: ["ABC"], scan: "scan" };
+    await expect(publishPage(db, async (event) => void published.push(event), page)).rejects.toThrow(/did not list/);
+    expect(published).toEqual([]);
     expect(await db.$count(checkpoints)).toBe(0);
   });
 
   test("concurrent recording keeps one offer", async () => {
     const { db } = await createDatabase(upgrade);
-    await Promise.all(Array.from({ length: 4 }, () => recordPage(db, [sampleEvent()], ["ABC"], "scan", 1)));
+    await Promise.all(
+      Array.from({ length: 4 }, () =>
+        publishPage(db, ignore, { events: [sampleEvent()], observed: ["ABC"], scan: "scan" }),
+      ),
+    );
     expect(await db.$count(offers)).toBe(1);
+  });
+
+  test("the previous release still writes checkpoints after the upgrade", async () => {
+    // During a deploy, or after a rollback, the previous image runs against the upgraded
+    // database. It still writes "offset", so the upgrade keeps the column (issue #96 drops it).
+    const { db, config } = await createDatabase(upgradeToInitial);
+    const previousRelease = (scan: string, offset: number) =>
+      db.execute(sql`
+        INSERT INTO checkpoints (scan, "offset", results_seen_at) VALUES (${scan}, ${offset}, now())
+        ON CONFLICT (scan) DO UPDATE SET "offset" = excluded."offset",
+          results_seen_at = COALESCE(excluded.results_seen_at, checkpoints.results_seen_at)`);
+    await previousRelease("old", 20);
+    await upgrade(config);
+    await previousRelease("old", 40);
+    await previousRelease("new", 20);
+    await publishPage(db, ignore, { events: [], observed: ["ABC"], scan: "new" });
+    await publishPage(db, ignore, { events: [], observed: ["ABC"], scan: "fresh" });
+    await expect(requireRecentResults(db, "old")).resolves.toBeUndefined();
+    await expect(requireRecentResults(db, "fresh")).resolves.toBeUndefined();
+    expect(await db.$count(checkpoints)).toBe(3);
   });
 
   test("a scan without results fails the run", async () => {
     const { db } = await createDatabase(upgrade);
     await expect(requireRecentResults(db, "scan")).rejects.toThrow(SourceSilent);
-    await recordPage(db, [], [], "scan", 1);
+    await publishPage(db, ignore, { events: [], observed: [], scan: "scan" });
     await expect(requireRecentResults(db, "scan")).rejects.toThrow("not returned any results yet");
-    await recordPage(db, [], ["ABC"], "scan", 2);
+    await publishPage(db, ignore, { events: [], observed: ["ABC"], scan: "scan" });
     await expect(requireRecentResults(db, "scan")).resolves.toBeUndefined();
     // An empty page keeps the last time the scan returned results.
-    await recordPage(db, [], [], "scan", 3);
+    await publishPage(db, ignore, { events: [], observed: [], scan: "scan" });
     await expect(requireRecentResults(db, "scan")).resolves.toBeUndefined();
     await db.update(checkpoints).set({ resultsSeenAt: sql`now() - interval '13 hours'` });
     await expect(requireRecentResults(db, "scan")).rejects.toThrow("no results since");

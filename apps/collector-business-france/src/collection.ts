@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { logger } from "@bovie/cli-common";
-import { recordPage, requireRecentResults, seen } from "@bovie/collector-store";
+import { type Publish, publishPage, requireRecentResults, seen } from "@bovie/collector-store";
 import { createOfferEvent, type OfferEvent, truncate } from "@bovie/offer-events";
 import type { Database } from "@bovie/postgres-common";
 import { displayFields } from "./display.ts";
@@ -49,7 +49,7 @@ export interface CollectOptions {
   /** The offer, or null when it is gone, e.g. `BusinessFranceApi.getFromId`. */
   fetchJob: (offerId: number) => Job | null | Promise<Job | null>;
   /** Publish one event and wait for the broker acknowledgment, e.g. `Publisher.publish`. */
-  publish: (event: OfferEvent) => void | Promise<void>;
+  publish: Publish;
   /** Results per search request. */
   pageSize?: number;
 }
@@ -81,13 +81,10 @@ export async function collect(
       events.push(normalize(job));
     }
     offset += ids.length;
-    // Publish before recording: an unrecorded offer is published again next run.
+    await publishPage(db, publish, { events, observed: ids.map(String), scan });
     for (const event of events) {
-      await publish(event);
-    }
-    await recordPage(db, events, ids.map(String), scan, offset);
-    for (const event of events) {
-      logger.info("New offer: %s in %s at %s", event.offer.title, event.offer.country, event.offer.organization);
+      const [primary] = event.offer.locations;
+      logger.info("New offer: %s in %s at %s", event.offer.title, primary.country, event.offer.organization);
     }
     if (ids.length < size) {
       break;

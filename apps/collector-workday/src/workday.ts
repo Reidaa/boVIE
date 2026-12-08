@@ -7,13 +7,13 @@
 import { createHash } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { logger } from "@bovie/cli-common";
-import { recordPage, requireRecentResults, SourceSilent, seen } from "@bovie/collector-store";
+import { type Publish, publishPage, requireRecentResults, SourceSilent, seen } from "@bovie/collector-store";
 import { createOfferEvent, type DisplayField, type OfferEvent, placesText, truncate } from "@bovie/offer-events";
 import type { Database } from "@bovie/postgres-common";
 import { ZodError, z } from "zod";
 import {
   type Board,
-  boardSchema,
+  boardsSchema,
   detailResponseSchema,
   type JobDetail,
   jobId,
@@ -21,7 +21,7 @@ import {
   postingSchema,
   searchResponseSchema,
 } from "./api.ts";
-import { ambiguousLocations, jobLocations, primaryCountry } from "./location.ts";
+import { jobPlaces } from "./location.ts";
 
 // Workday rejects a larger page with 400.
 export const PAGE_SIZE = 20;
@@ -36,7 +36,6 @@ const MAX_RETRY_AFTER_MS = 60_000;
 
 /** The subset of the global `fetch` that the collector uses. Tests pass a stub. */
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
-export type Publish = (event: OfferEvent) => Promise<void>;
 
 export interface CollectOptions {
   /** Maximum job postings to inspect per board. */
@@ -77,21 +76,14 @@ export class UnexpectedResponse extends Error {
   override name = "UnexpectedResponse";
 }
 
-/** Parse the JSON list of boards from WORKDAY_BOARDS; it must not be empty. Throws InvalidBoards. */
+/** Parse WORKDAY_BOARDS, a JSON list of at least one board. Blank text counts as an empty list. Throws InvalidBoards. */
 export function loadBoards(text: string): Board[] {
-  let boards: Board[] = [];
-  if (text.trim()) {
-    try {
-      boards = z.array(boardSchema).parse(JSON.parse(text));
-    } catch (error) {
-      const message = error instanceof ZodError ? z.prettifyError(error) : String(error);
-      throw new InvalidBoards(message, { cause: error });
-    }
+  try {
+    return boardsSchema.parse(JSON.parse(text.trim() || "[]"));
+  } catch (error) {
+    const message = error instanceof ZodError ? z.prettifyError(error) : String(error);
+    throw new InvalidBoards(message, { cause: error });
   }
-  if (boards.length === 0) {
-    throw new InvalidBoards("WORKDAY_BOARDS must be a JSON list of at least one board");
-  }
-  return boards;
 }
 
 /**
@@ -100,8 +92,9 @@ export function loadBoards(text: string): Board[] {
  * An additional location that may name a US state or a country logs a warning too.
  */
 export function normalize(board: Board, externalPath: string, job: JobDetail): OfferEvent {
-  const country = primaryCountry(job);
-  if (!country) {
+  const { locations, ambiguous } = jobPlaces(job);
+  const [primary] = locations;
+  if (!primary.country) {
     logger.warn(
       "Workday offer %s/%s has an unknown country %j (location %j); sending it without one",
       board.name,
@@ -110,7 +103,6 @@ export function normalize(board: Board, externalPath: string, job: JobDetail): O
       job.location,
     );
   }
-  const ambiguous = ambiguousLocations(job, country);
   if (ambiguous.length) {
     logger.warn(
       "Workday offer %s/%s has additional locations with an unknown country %j; sending them without one",
@@ -119,7 +111,6 @@ export function normalize(board: Board, externalPath: string, job: JobDetail): O
       ambiguous,
     );
   }
-  const locations = jobLocations(job, country);
   const fields: Pick<DisplayField, "name" | "value">[] = [
     { name: "Entreprise", value: truncate(board.company, 1024) },
     { name: "Lieu", value: truncate(placesText(locations), 1024) || "N/A" },
@@ -141,8 +132,8 @@ export function normalize(board: Board, externalPath: string, job: JobDetail): O
     offer: {
       title: truncate(job.title.trim(), 256),
       organization: board.company,
-      country,
-      city: locations[0]?.city ?? "",
+      country: primary.country,
+      city: primary.city,
       url: `${board.origin}/${board.site}${externalPath}`,
       fields,
       locations,
@@ -284,17 +275,11 @@ async function collectBoard(
       }
       events.push(normalize(board, posting.externalPath, job));
     }
-    // Publish before recording: an unrecorded offer is published again next run.
-    for (const event of events) {
-      await publish(event);
-    }
-    await recordPage(
-      db,
+    await publishPage(db, publish, {
       events,
-      postings.map((posting) => `${board.name}/${jobId(posting)}`),
+      observed: postings.map((posting) => `${board.name}/${jobId(posting)}`),
       scan,
-      offset,
-    );
+    });
     for (const event of events) {
       logger.info("New Workday offer: %s at %s", event.offer.title, event.offer.organization);
     }

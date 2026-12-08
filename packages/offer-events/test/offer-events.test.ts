@@ -9,11 +9,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
+  COUNTRY_CODES,
   contentHash,
   countryName,
   createOfferEvent,
   type OfferEventInput,
   parseOfferEvent,
+  payloadCountriesCheck,
   serializeOfferEvent,
   titleCase,
   toPayload,
@@ -73,7 +75,7 @@ test("event IDs are stable across republishing", () => {
 test("update event IDs follow offer content", () => {
   const update = event("ABC", { type: "updated" });
   expect(event("ABC", { type: "updated" }).event_id).toBe(update.event_id);
-  const changed = { ...update.offer, title: "Lead" };
+  const changed = { ...toPayload(update).offer, title: "Lead" };
   expect(event("ABC", { type: "updated", offer: changed }).event_id).not.toBe(update.event_id);
 });
 
@@ -97,23 +99,24 @@ test("naive timestamps are rejected", () => {
 });
 
 test("text limits count characters (code points)", () => {
-  expect(event("ABC", { offer: { ...event().offer, title: "😀".repeat(256) } }).offer.title).toHaveLength(512);
-  expect(() => event("ABC", { offer: { ...event().offer, title: "😀".repeat(257) } })).toThrow();
+  expect(event("ABC", { offer: { ...toPayload(event()).offer, title: "😀".repeat(256) } }).offer.title).toHaveLength(
+    512,
+  );
+  expect(() => event("ABC", { offer: { ...toPayload(event()).offer, title: "😀".repeat(257) } })).toThrow();
 });
 
 test("URLs are stored in normal form", () => {
-  expect(event("ABC", { offer: { ...event().offer, url: "https://Example.com" } }).offer.url).toBe(
+  expect(event("ABC", { offer: { ...toPayload(event()).offer, url: "https://Example.com" } }).offer.url).toBe(
     "https://example.com/",
   );
 });
 
 function withLocations(locations: { country: string; city: string }[]) {
-  return event("ABC", { offer: { ...event().offer, locations } }).offer;
+  return event("ABC", { offer: { ...toPayload(event()).offer, locations } }).offer;
 }
 
 function withPlace(place: { country?: string; city?: string }) {
-  const { locations: _primary, ...offer } = event().offer;
-  return event("ABC", { offer: { ...offer, ...place } }).offer;
+  return event("ABC", { offer: { ...toPayload(event()).offer, ...place } }).offer;
 }
 
 test.each([
@@ -136,7 +139,7 @@ test.each([
   ["XX", ""],
   ["zz", ""],
 ])("country %j is stored as %j", (country, code) => {
-  expect(withPlace({ country }).country).toBe(code);
+  expect(withPlace({ country }).locations[0].country).toBe(code);
 });
 
 test.each([
@@ -145,7 +148,7 @@ test.each([
   ["NYC", "NYC"],
   ["N/A", ""],
 ])("city %j is stored as %j", (city, cleaned) => {
-  expect(withPlace({ city }).city).toBe(cleaned);
+  expect(withPlace({ city }).locations[0].city).toBe(cleaned);
 });
 
 test("country names are in French", () => {
@@ -197,7 +200,7 @@ test("only extra locations change the content hash", () => {
 test("several locations survive serialization", () => {
   const original = event("ABC", {
     offer: {
-      ...event().offer,
+      ...toPayload(event()).offer,
       locations: [
         { country: "FR", city: "Paris" },
         { country: "ES", city: "Madrid" },
@@ -224,4 +227,23 @@ test.each([
   ["WASHINGTON D.C.", "Washington D.C."],
 ])("titleCase(%j) is %j", (value, expected) => {
   expect(titleCase(value)).toBe(expected);
+});
+
+test("the stores' country check is the SQL in their migrations", () => {
+  // The migrations froze this text; drizzle-kit adds a migration when the schema's text differs.
+  const known = `'${JSON.stringify(["", ...COUNTRY_CODES])}'::jsonb`;
+  const places = `jsonb_path_query_array("offers"."payload", '$.offer.locations[*].country')`;
+  expect(payloadCountriesCheck({ table: "offers", column: "payload" })).toBe(
+    `(jsonb_build_array("offers"."payload"->'offer'->'country') || ${places}) <@ ${known}` +
+      ` AND jsonb_array_length(${places}) = ` +
+      `jsonb_array_length(COALESCE("offers"."payload"->'offer'->'locations', '[]'::jsonb))`,
+  );
+});
+
+test.each([
+  ["Offers", "payload"],
+  ["offers", ""],
+  ["offers", 'payload"; DROP TABLE offers; --'],
+])("the stores' country check refuses the identifiers %j and %j", (table, column) => {
+  expect(() => payloadCountriesCheck({ table, column })).toThrow(/identifier/);
 });
