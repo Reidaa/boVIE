@@ -9,11 +9,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
+  COUNTRY_CODES,
   contentHash,
   countryName,
   createOfferEvent,
   type OfferEventInput,
   parseOfferEvent,
+  payloadCountriesCheck,
   serializeOfferEvent,
   titleCase,
   toPayload,
@@ -225,4 +227,23 @@ test.each([
   ["WASHINGTON D.C.", "Washington D.C."],
 ])("titleCase(%j) is %j", (value, expected) => {
   expect(titleCase(value)).toBe(expected);
+});
+
+test("the stores' country check is the SQL in their migrations", () => {
+  // The migrations froze this text; drizzle-kit adds a migration when the schema's text differs.
+  const known = `'${JSON.stringify(["", ...COUNTRY_CODES])}'::jsonb`;
+  const places = `jsonb_path_query_array("offers"."payload", '$.offer.locations[*].country')`;
+  expect(payloadCountriesCheck({ table: "offers", column: "payload" })).toBe(
+    `(jsonb_build_array("offers"."payload"->'offer'->'country') || ${places}) <@ ${known}` +
+      ` AND jsonb_array_length(${places}) = ` +
+      `jsonb_array_length(COALESCE("offers"."payload"->'offer'->'locations', '[]'::jsonb))`,
+  );
+});
+
+test.each([
+  ["Offers", "payload"],
+  ["offers", ""],
+  ["offers", 'payload"; DROP TABLE offers; --'],
+])("the stores' country check refuses the identifiers %j and %j", (table, column) => {
+  expect(() => payloadCountriesCheck({ table, column })).toThrow(/identifier/);
 });

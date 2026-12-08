@@ -6,6 +6,7 @@
  * difference: the wire offer repeats its primary place as `country` and `city`, for messages
  * sent before offers had several places; the parsed offer keeps it only in `locations[0]`.
  */
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { v5 as uuidv5 } from "uuid";
 import { z } from "zod";
@@ -75,6 +76,26 @@ const CODES_BY_NAME = new Map(Object.entries(LEGACY_COUNTRY_NAMES).map(([name, c
  * The stores' CHECK constraints accept these codes and "".
  */
 export const COUNTRY_CODES: ReadonlySet<string> = new Set([...ISO_COUNTRY_CODES, "AN", "XK"].sort());
+
+/**
+ * The SQL condition of each store's CHECK constraint on stored payloads: the primary country and
+ * the country of every place in `locations` are in COUNTRY_CODES, or "". It mirrors what the
+ * parser writes, so a store holds only payloads that parse back to the same countries. `table`
+ * and `column` name the jsonb column of the payload; the result qualifies it as drizzle-kit does
+ * in migrations, so the constraint text stays the same.
+ */
+export function payloadCountriesCheck({ table, column }: { table: string; column: string }): string {
+  assert.match(table, /^[a-z_]+$/, "table must be a lower-case SQL identifier");
+  assert.match(column, /^[a-z_]+$/, "column must be a lower-case SQL identifier");
+  const payload = `"${table}"."${column}"`;
+  const known = `'${JSON.stringify(["", ...COUNTRY_CODES])}'::jsonb`;
+  const placeCountries = `jsonb_path_query_array(${payload}, '$.offer.locations[*].country')`;
+  return (
+    `(jsonb_build_array(${payload}->'offer'->'country') || ${placeCountries}) <@ ${known}` +
+    ` AND jsonb_array_length(${placeCountries}) = ` +
+    `jsonb_array_length(COALESCE(${payload}->'offer'->'locations', '[]'::jsonb))`
+  );
+}
 
 /**
  * The country code of `value`, or "" when it names no known country. `value` is a code in any
