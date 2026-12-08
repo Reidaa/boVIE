@@ -13,7 +13,7 @@ import type { Database } from "@bovie/postgres-common";
 import { ZodError, z } from "zod";
 import {
   type Board,
-  boardSchema,
+  boardsSchema,
   detailResponseSchema,
   type JobDetail,
   jobId,
@@ -76,21 +76,14 @@ export class UnexpectedResponse extends Error {
   override name = "UnexpectedResponse";
 }
 
-/** Parse the JSON list of boards from WORKDAY_BOARDS; it must not be empty. Throws InvalidBoards. */
+/** Parse WORKDAY_BOARDS, a JSON list of at least one board. Blank text counts as an empty list. Throws InvalidBoards. */
 export function loadBoards(text: string): Board[] {
-  let boards: Board[] = [];
-  if (text.trim()) {
-    try {
-      boards = z.array(boardSchema).parse(JSON.parse(text));
-    } catch (error) {
-      const message = error instanceof ZodError ? z.prettifyError(error) : String(error);
-      throw new InvalidBoards(message, { cause: error });
-    }
+  try {
+    return boardsSchema.parse(JSON.parse(text.trim() || "[]"));
+  } catch (error) {
+    const message = error instanceof ZodError ? z.prettifyError(error) : String(error);
+    throw new InvalidBoards(message, { cause: error });
   }
-  if (boards.length === 0) {
-    throw new InvalidBoards("WORKDAY_BOARDS must be a JSON list of at least one board");
-  }
-  return boards;
 }
 
 /**

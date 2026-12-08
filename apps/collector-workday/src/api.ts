@@ -1,7 +1,7 @@
 /**
  * Board configuration and minimal projections of the Workday CXS API.
  *
- * `parseBoard` reads one entry of WORKDAY_BOARDS. The response schemas keep only the fields
+ * `boardsSchema` reads WORKDAY_BOARDS. The response schemas keep only the fields
  * the collector uses and ignore the rest. See docs/workday-api.md for the request contract.
  */
 import { z } from "zod";
@@ -94,7 +94,7 @@ export const boardSchema = z
 /** The whole WORKDAY_BOARDS value: a non-empty list of boards. */
 export const boardsSchema = z
   .array(boardSchema)
-  .min(1)
+  .min(1, "WORKDAY_BOARDS must be a JSON list of at least one board")
   .meta({ title: "Workday boards", description: "The career sites that collector-workday scans (WORKDAY_BOARDS)." });
 
 /**
@@ -103,11 +103,6 @@ export const boardsSchema = z
  */
 export function boardsJsonSchema(): Record<string, unknown> {
   return z.toJSONSchema(boardsSchema, { io: "input" });
-}
-
-/** Validate one board configuration. Throws a ZodError. */
-export function parseBoard(input: unknown): Board {
-  return boardSchema.parse(input);
 }
 
 /** One entry of a search page. `collectBoard` validates each entry alone and skips a malformed one. */

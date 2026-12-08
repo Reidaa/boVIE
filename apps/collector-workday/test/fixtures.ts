@@ -2,13 +2,17 @@
 
 import type { OfferEvent } from "@bovie/offer-events";
 import type { Database } from "@bovie/postgres-common";
-import { type Board, parseBoard } from "../src/api.ts";
+import { type Board, boardSchema } from "../src/api.ts";
 import { type CollectOptions, collect, type Fetch } from "../src/workday.ts";
 
 export const API = "/wday/cxs/example/Careers";
 
 export function board(overrides: Record<string, unknown> = {}): Board {
-  return parseBoard({ url: "https://example.wd3.myworkdayjobs.com/en-US/Careers", company: "Example", ...overrides });
+  return boardSchema.parse({
+    url: "https://example.wd3.myworkdayjobs.com/en-US/Careers",
+    company: "Example",
+    ...overrides,
+  });
 }
 
 export function posting(identity: string) {
