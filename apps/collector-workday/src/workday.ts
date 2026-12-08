@@ -21,7 +21,7 @@ import {
   postingSchema,
   searchResponseSchema,
 } from "./api.ts";
-import { ambiguousLocations, jobLocations, primaryCountry } from "./location.ts";
+import { jobPlaces } from "./location.ts";
 
 // Workday rejects a larger page with 400.
 export const PAGE_SIZE = 20;
@@ -92,8 +92,9 @@ export function loadBoards(text: string): Board[] {
  * An additional location that may name a US state or a country logs a warning too.
  */
 export function normalize(board: Board, externalPath: string, job: JobDetail): OfferEvent {
-  const country = primaryCountry(job);
-  if (!country) {
+  const { locations, ambiguous } = jobPlaces(job);
+  const [primary] = locations;
+  if (!primary.country) {
     logger.warn(
       "Workday offer %s/%s has an unknown country %j (location %j); sending it without one",
       board.name,
@@ -102,7 +103,6 @@ export function normalize(board: Board, externalPath: string, job: JobDetail): O
       job.location,
     );
   }
-  const ambiguous = ambiguousLocations(job, country);
   if (ambiguous.length) {
     logger.warn(
       "Workday offer %s/%s has additional locations with an unknown country %j; sending them without one",
@@ -111,7 +111,6 @@ export function normalize(board: Board, externalPath: string, job: JobDetail): O
       ambiguous,
     );
   }
-  const locations = jobLocations(job, country);
   const fields: Pick<DisplayField, "name" | "value">[] = [
     { name: "Entreprise", value: truncate(board.company, 1024) },
     { name: "Lieu", value: truncate(placesText(locations), 1024) || "N/A" },
@@ -133,8 +132,8 @@ export function normalize(board: Board, externalPath: string, job: JobDetail): O
     offer: {
       title: truncate(job.title.trim(), 256),
       organization: board.company,
-      country,
-      city: locations[0]?.city ?? "",
+      country: primary.country,
+      city: primary.city,
       url: `${board.origin}/${board.site}${externalPath}`,
       fields,
       locations,
