@@ -1,0 +1,1 @@
+ALTER TABLE "checkpoints" ALTER COLUMN "offset" DROP NOT NULL;

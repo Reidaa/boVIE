@@ -47,10 +47,15 @@ export const offers = pgTable(
   ],
 );
 
-/** One row per scan: its last offset and the last time it returned results. */
+/** One row per scan: the last time it returned results. */
 export const checkpoints = pgTable("checkpoints", {
   scan: varchar("scan", { length: 64 }).primaryKey(),
-  offset: integer("offset").notNull(),
+  /**
+   * Unused: no code reads or writes it. It stays, nullable, because the previous release still
+   * writes it when it runs against this schema, during a deploy or after a rollback.
+   * Issue #96 drops it once no rollback to that release is planned.
+   */
+  offset: integer("offset"),
   resultsSeenAt: timestamp("results_seen_at", { withTimezone: true }),
 });
 

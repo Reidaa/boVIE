@@ -38,18 +38,13 @@ export interface Page {
   /** The source identities of every offer the page listed. */
   observed: Iterable<string>;
   scan: string;
-  offset: number;
 }
 
 /**
  * Publish the page's new offers, then, in one transaction, record them, refresh `last_seen_at`
  * for the page's offers, and checkpoint the scan. A failed publish leaves the page unrecorded.
  */
-export async function publishPage(
-  db: Database,
-  publish: Publish,
-  { events, observed, scan, offset }: Page,
-): Promise<void> {
+export async function publishPage(db: Database, publish: Publish, { events, observed, scan }: Page): Promise<void> {
   for (const event of events) {
     await publish(event);
   }
@@ -74,13 +69,10 @@ export async function publishPage(
     // An empty page keeps the last time the scan returned results.
     await tx
       .insert(checkpoints)
-      .values({ scan, offset, resultsSeenAt: identities.length > 0 ? now : null })
+      .values({ scan, resultsSeenAt: identities.length > 0 ? now : null })
       .onConflictDoUpdate({
         target: checkpoints.scan,
-        set: {
-          offset: sql`excluded."offset"`,
-          resultsSeenAt: sql`COALESCE(excluded.results_seen_at, ${checkpoints.resultsSeenAt})`,
-        },
+        set: { resultsSeenAt: sql`COALESCE(excluded.results_seen_at, ${checkpoints.resultsSeenAt})` },
       });
   });
 }

@@ -81,7 +81,7 @@ export async function collect(
       events.push(normalize(job));
     }
     offset += ids.length;
-    await publishPage(db, publish, { events, observed: ids.map(String), scan, offset });
+    await publishPage(db, publish, { events, observed: ids.map(String), scan });
     for (const event of events) {
       logger.info("New offer: %s in %s at %s", event.offer.title, event.offer.country, event.offer.organization);
     }

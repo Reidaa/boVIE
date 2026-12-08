@@ -280,7 +280,6 @@ async function collectBoard(
       events,
       observed: postings.map((posting) => `${board.name}/${jobId(posting)}`),
       scan,
-      offset,
     });
     for (const event of events) {
       logger.info("New Workday offer: %s at %s", event.offer.title, event.offer.organization);
