@@ -291,13 +291,7 @@ export const ZONES: readonly GeographicZone[] = [
   },
 ];
 
-/** The zone names in lower case. */
-export function getZoneNames(): string[] {
-  return ZONES.map((zone) => zone.geographicZoneLabelEn.toLowerCase());
-}
-
-/** The ID of the zone named `name` (case-insensitive, surrounding spaces ignored), or null. */
-export function getZoneIdFromName(name: string): string | null {
-  const normalized = name.trim().toLowerCase();
-  return ZONES.find((zone) => zone.geographicZoneLabelEn.toLowerCase() === normalized)?.geographicZoneId ?? null;
-}
+/** Zone IDs by lower-case name. The keys are the `--geozone` choices. */
+export const ZONE_IDS: ReadonlyMap<string, string> = new Map(
+  ZONES.map((zone) => [zone.geographicZoneLabelEn.toLowerCase(), zone.geographicZoneId]),
+);

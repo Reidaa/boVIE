@@ -86,6 +86,59 @@ test("BUSINESS_FRANCE_COUNTRY selects the country's ID", async () => {
   expect(observed).toEqual([["CA"]]);
 });
 
+/** The search that the CLI sends with `args` and no filter in the environment. */
+async function searchFor(args: string[]): Promise<SearchParameters> {
+  vi.stubEnv("DATABASE_URL", "postgres://u:p@localhost/source");
+  for (const name of ["BUSINESS_FRANCE_REGION", "BUSINESS_FRANCE_COUNTRY", "BUSINESS_FRANCE_SPECIALIZATION"]) {
+    vi.stubEnv(name, undefined);
+  }
+  const observed: SearchParameters[] = [];
+  await run(async (params) => {
+    observed.push(params);
+  }, args);
+  return observed[0]!;
+}
+
+test("--geozone selects every country of the zone, in any case", async () => {
+  for (const zone of ["amerique du nord", "AMERIQUE DU NORD"]) {
+    expect((await searchFor(["--geozone", zone])).countriesIds).toEqual(["BS", "CA", "US"]);
+  }
+});
+
+test("--specialization selects the specialization's ID", async () => {
+  expect((await searchFor(["-s", "Information Systems"])).specializationsIds).toEqual(["24"]);
+});
+
+test("filter IDs are unique and sorted", async () => {
+  // The collector hashes the search into its checkpoint key, so the same filters need the same IDs.
+  const params = await searchFor([
+    "-c",
+    "france",
+    "-c",
+    "canada",
+    "-g",
+    "amerique du nord",
+    "-s",
+    "business",
+    "-s",
+    "information systems",
+    "-s",
+    "BUSINESS",
+  ]);
+  expect(params.countriesIds).toEqual(["BS", "CA", "FR", "US"]);
+  expect(params.specializationsIds).toEqual(["193", "24"]);
+});
+
+test("an unknown filter value stops with exit code 2", async () => {
+  for (const args of [
+    ["-g", "nowhere"],
+    ["-c", "atlantis"],
+    ["-s", "nope"],
+  ]) {
+    await expect(searchFor(args)).rejects.toMatchObject({ exitCode: 2, code: "commander.invalidArgument" });
+  }
+});
+
 test("a Business France failure is logged on stderr", async () => {
   vi.stubEnv("DATABASE_URL", "postgres://u:p@localhost/source");
   const stdout: string[] = [];
