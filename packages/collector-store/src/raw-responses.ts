@@ -4,8 +4,10 @@
  * `raw_responses` before the collector reads or validates it, so a response that fails
  * validation is still on record. The body is text, not jsonb, so malformed JSON is kept too.
  *
- * Example: the Workday search pages of the last run.
- *   SELECT fetched_at, status, body::jsonb FROM raw_responses
+ * Example: the Workday search pages of the last run. A body that is not JSON (an HTML page, an
+ * empty redirect) is shown as text, since casting it to jsonb would fail the whole query.
+ *   SELECT fetched_at, status, CASE WHEN body IS JSON THEN jsonb_pretty(body::jsonb) ELSE body END
+ *   FROM raw_responses
  *   WHERE run_id = (SELECT run_id FROM raw_responses ORDER BY id DESC LIMIT 1) AND method = 'POST';
  */
 import { randomUUID } from "node:crypto";
