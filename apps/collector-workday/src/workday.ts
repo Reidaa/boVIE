@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { logger } from "@bovie/cli-common";
-import { recordPage, requireRecentResults, SourceSilent, seen } from "@bovie/collector-store";
+import { type Publish, publishPage, requireRecentResults, SourceSilent, seen } from "@bovie/collector-store";
 import { createOfferEvent, type DisplayField, type OfferEvent, placesText, truncate } from "@bovie/offer-events";
 import type { Database } from "@bovie/postgres-common";
 import { ZodError, z } from "zod";
@@ -36,7 +36,6 @@ const MAX_RETRY_AFTER_MS = 60_000;
 
 /** The subset of the global `fetch` that the collector uses. Tests pass a stub. */
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
-export type Publish = (event: OfferEvent) => Promise<void>;
 
 export interface CollectOptions {
   /** Maximum job postings to inspect per board. */
@@ -284,17 +283,12 @@ async function collectBoard(
       }
       events.push(normalize(board, posting.externalPath, job));
     }
-    // Publish before recording: an unrecorded offer is published again next run.
-    for (const event of events) {
-      await publish(event);
-    }
-    await recordPage(
-      db,
+    await publishPage(db, publish, {
       events,
-      postings.map((posting) => `${board.name}/${jobId(posting)}`),
+      observed: postings.map((posting) => `${board.name}/${jobId(posting)}`),
       scan,
       offset,
-    );
+    });
     for (const event of events) {
       logger.info("New Workday offer: %s at %s", event.offer.title, event.offer.organization);
     }

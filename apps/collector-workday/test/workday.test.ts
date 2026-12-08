@@ -1,7 +1,8 @@
 /** Board parsing, normalization and collection with the collector store replaced by stubs. */
 import { createHash } from "node:crypto";
 import { logger } from "@bovie/cli-common";
-import { recordPage } from "@bovie/collector-store";
+import type { Page, Publish } from "@bovie/collector-store";
+import { publishPage } from "@bovie/collector-store";
 import { placesText } from "@bovie/offer-events";
 import type { Database } from "@bovie/postgres-common";
 import { afterEach, expect, test, vi } from "vitest";
@@ -10,11 +11,15 @@ import { jobDetailSchema } from "../src/api.ts";
 import { CollectionFailed, collect, loadBoards, normalize, scanId } from "../src/workday.ts";
 import { API, board, detail, fakeFetch, noWait, pages, posting, run, type SentRequest } from "./fixtures.ts";
 
-// Collection tests replace the store: no offer is known and every write succeeds.
+// Collection tests replace the store: no offer is known, and a page is published but not recorded.
 vi.mock("@bovie/collector-store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@bovie/collector-store")>()),
   seen: vi.fn(async () => false),
-  recordPage: vi.fn(async () => {}),
+  publishPage: vi.fn(async (_db: Database, publish: Publish, { events }: Page) => {
+    for (const event of events) {
+      await publish(event);
+    }
+  }),
   requireRecentResults: vi.fn(async () => {}),
 }));
 
@@ -478,7 +483,7 @@ test("malformed postings are skipped with a warning", async () => {
     `${API}/job/Paris/first`,
     `${API}/job/Paris/last`,
   ]);
-  expect(vi.mocked(recordPage).mock.calls[0]?.[2]).toEqual(["example/Careers/first", "example/Careers/last"]);
+  expect(vi.mocked(publishPage).mock.calls[0]?.[2].observed).toEqual(["example/Careers/first", "example/Careers/last"]);
   expect(warn).toHaveBeenCalledTimes(2);
 });
 

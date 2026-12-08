@@ -20,10 +20,13 @@ import {
 } from "@bovie/test-support";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, expect, test } from "vitest";
-import { checkpoints, offers, recordPage, requireRecentResults, SourceSilent, seen } from "../src/index.ts";
+import { checkpoints, offers, publishPage, requireRecentResults, SourceSilent, seen } from "../src/index.ts";
 import { MIGRATIONS_FOLDER, upgrade } from "../src/migrations.ts";
 
 const createDatabase = testDatabases();
+
+/** A publisher for pages whose publishing the test does not check. */
+const ignore = async () => {};
 
 /** A row of the offers table for `payload`, with a content hash that no offer has. */
 function offerRow(payload: OfferPayload) {
@@ -153,8 +156,18 @@ describeWithPostgres("collector store", () => {
   test("recorded offers keep content hash and sightings", async () => {
     const { db } = await createDatabase(upgrade);
     const discovered = sampleEvent();
-    await recordPage(db, [discovered], [discovered.source_offer_id], "scan", 1);
-    await recordPage(db, [discovered, sampleEvent("abc")], ["ABC", "abc"], "scan", 2);
+    await publishPage(db, ignore, {
+      events: [discovered],
+      observed: [discovered.source_offer_id],
+      scan: "scan",
+      offset: 1,
+    });
+    await publishPage(db, ignore, {
+      events: [discovered, sampleEvent("abc")],
+      observed: ["ABC", "abc"],
+      scan: "scan",
+      offset: 2,
+    });
     expect(await seen(db, "ABC")).toBe(true);
     expect(await seen(db, "abc")).toBe(true);
     expect(await db.$count(offers)).toBe(2);
@@ -170,7 +183,7 @@ describeWithPostgres("collector store", () => {
     const [checkpoint] = await db.select().from(checkpoints).where(eq(checkpoints.scan, "scan"));
     expect(checkpoint?.offset).toBe(2);
     await new Promise((resolve) => setTimeout(resolve, 5));
-    await recordPage(db, [], ["ABC", "unrecorded"], "scan", 3);
+    await publishPage(db, ignore, { events: [], observed: ["ABC", "unrecorded"], scan: "scan", offset: 3 });
     const [later] = await db
       .select({ lastSeenAt: offers.lastSeenAt })
       .from(offers)
@@ -179,32 +192,48 @@ describeWithPostgres("collector store", () => {
     expect(await seen(db, "unrecorded")).toBe(false);
   });
 
-  test("a failed page rolls back offers and checkpoint", async () => {
+  test("a page is recorded only after every event is published", async () => {
     const { db } = await createDatabase(upgrade);
-    function* brokenEvents(): Generator<OfferEvent> {
-      yield sampleEvent();
-      throw new Error("interrupted");
-    }
-    await expect(recordPage(db, brokenEvents(), [], "scan", 1)).rejects.toThrow("interrupted");
+    const published: OfferEvent[] = [];
+    const loseSecondAck = async (event: OfferEvent) => {
+      published.push(event);
+      if (published.length === 2) {
+        throw new Error("Lost publish acknowledgment");
+      }
+    };
+    const page = {
+      events: [sampleEvent("ABC"), sampleEvent("abc")],
+      observed: ["ABC", "abc"],
+      scan: "scan",
+      offset: 1,
+    };
+    await expect(publishPage(db, loseSecondAck, page)).rejects.toThrow("Lost publish acknowledgment");
     expect(await db.$count(offers)).toBe(0);
     expect(await db.$count(checkpoints)).toBe(0);
+    await publishPage(db, async (event) => void published.push(event), page);
+    expect(published.map((event) => event.source_offer_id)).toEqual(["ABC", "abc", "ABC", "abc"]);
+    expect(await db.$count(offers)).toBe(2);
   });
 
   test("concurrent recording keeps one offer", async () => {
     const { db } = await createDatabase(upgrade);
-    await Promise.all(Array.from({ length: 4 }, () => recordPage(db, [sampleEvent()], ["ABC"], "scan", 1)));
+    await Promise.all(
+      Array.from({ length: 4 }, () =>
+        publishPage(db, ignore, { events: [sampleEvent()], observed: ["ABC"], scan: "scan", offset: 1 }),
+      ),
+    );
     expect(await db.$count(offers)).toBe(1);
   });
 
   test("a scan without results fails the run", async () => {
     const { db } = await createDatabase(upgrade);
     await expect(requireRecentResults(db, "scan")).rejects.toThrow(SourceSilent);
-    await recordPage(db, [], [], "scan", 1);
+    await publishPage(db, ignore, { events: [], observed: [], scan: "scan", offset: 1 });
     await expect(requireRecentResults(db, "scan")).rejects.toThrow("not returned any results yet");
-    await recordPage(db, [], ["ABC"], "scan", 2);
+    await publishPage(db, ignore, { events: [], observed: ["ABC"], scan: "scan", offset: 2 });
     await expect(requireRecentResults(db, "scan")).resolves.toBeUndefined();
     // An empty page keeps the last time the scan returned results.
-    await recordPage(db, [], [], "scan", 3);
+    await publishPage(db, ignore, { events: [], observed: [], scan: "scan", offset: 3 });
     await expect(requireRecentResults(db, "scan")).resolves.toBeUndefined();
     await db.update(checkpoints).set({ resultsSeenAt: sql`now() - interval '13 hours'` });
     await expect(requireRecentResults(db, "scan")).rejects.toThrow("no results since");

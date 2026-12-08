@@ -1,9 +1,9 @@
 /**
  * Each source owns a separate copy of this schema and its own credentials.
  *
- * Collectors publish an event and wait for the broker acknowledgment before recording the
- * offer here. A crash in between republishes the same event ID on the next run, and consumers
- * drop the duplicate.
+ * A collector hands each page of results to `publishPage`. It publishes the page's new offers
+ * and waits for every broker acknowledgment before it records them here. A crash in between
+ * republishes the same event IDs on the next run, and consumers drop the duplicates.
  *
  * A scraper usually breaks silently: the source returns an empty result instead of an error.
  * Each checkpoint records when its scan last returned results, and `requireRecentResults`
@@ -28,20 +28,34 @@ export async function seen(db: Database, sourceOfferId: string): Promise<boolean
   return (await db.$count(offers, eq(offers.sourceOfferId, sourceOfferId))) > 0;
 }
 
+/** Publish one event and resolve once the broker acknowledged it, e.g. `Publisher.publish`. */
+export type Publish = (event: OfferEvent) => void | Promise<void>;
+
+/** One page of a scan's results. */
+export interface Page {
+  /** The page's offers that this collector has not published yet. */
+  events: readonly OfferEvent[];
+  /** The source identities of every offer the page listed. */
+  observed: Iterable<string>;
+  scan: string;
+  offset: number;
+}
+
 /**
- * Record published offers, refresh `last_seen_at` for the page's offers, and checkpoint, in
- * one transaction. Call only after the broker acknowledged every event in `published`.
+ * Publish the page's new offers, then, in one transaction, record them, refresh `last_seen_at`
+ * for the page's offers, and checkpoint the scan. A failed publish leaves the page unrecorded.
  */
-export async function recordPage(
+export async function publishPage(
   db: Database,
-  published: Iterable<OfferEvent>,
-  observed: Iterable<string>,
-  scan: string,
-  offset: number,
+  publish: Publish,
+  { events, observed, scan, offset }: Page,
 ): Promise<void> {
+  for (const event of events) {
+    await publish(event);
+  }
   const now = new Date();
   await db.transaction(async (tx) => {
-    const rows = [...published].map((event) => ({
+    const rows = events.map((event) => ({
       sourceOfferId: event.source_offer_id,
       observedAt: event.observed_at,
       eventId: event.event_id,
@@ -73,7 +87,7 @@ export async function recordPage(
 
 /**
  * Throw SourceSilent unless the scan returned results within MAX_SILENCE_MS.
- * Call at the end of each run, after the last `recordPage`.
+ * Call at the end of each run, after the last `publishPage`.
  */
 export async function requireRecentResults(db: Database, scan: string): Promise<void> {
   const [row] = await db
