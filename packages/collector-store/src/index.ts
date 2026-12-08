@@ -10,6 +10,7 @@
  * fails the run once that is older than MAX_SILENCE_MS.
  */
 
+import assert from "node:assert/strict";
 import { contentHash, type OfferEvent, toPayload } from "@bovie/offer-events";
 import type { Database } from "@bovie/postgres-common";
 import { eq, inArray, sql } from "drizzle-orm";
@@ -36,7 +37,7 @@ export interface Page {
   /** The page's offers that this collector has not published yet. */
   events: readonly OfferEvent[];
   /** The source identities of every offer the page listed. */
-  observed: Iterable<string>;
+  observed: readonly string[];
   scan: string;
 }
 
@@ -45,6 +46,12 @@ export interface Page {
  * for the page's offers, and checkpoint the scan. A failed publish leaves the page unrecorded.
  */
 export async function publishPage(db: Database, publish: Publish, { events, observed, scan }: Page): Promise<void> {
+  // A collector builds its events from the offers the page listed. Any other event is a bug,
+  // caught before it reaches the broker.
+  const listed = new Set(observed);
+  for (const event of events) {
+    assert.ok(listed.has(event.source_offer_id), `The page did not list offer ${event.source_offer_id}`);
+  }
   for (const event of events) {
     await publish(event);
   }
@@ -62,14 +69,16 @@ export async function publishPage(db: Database, publish: Publish, { events, obse
       // A concurrent run may have recorded the same offer first; keep its row.
       await tx.insert(offers).values(rows).onConflictDoNothing();
     }
-    const identities = [...observed];
-    if (identities.length > 0) {
-      await tx.update(offers).set({ lastSeenAt: now }).where(inArray(offers.sourceOfferId, identities));
+    if (observed.length > 0) {
+      await tx
+        .update(offers)
+        .set({ lastSeenAt: now })
+        .where(inArray(offers.sourceOfferId, [...observed]));
     }
     // An empty page keeps the last time the scan returned results.
     await tx
       .insert(checkpoints)
-      .values({ scan, resultsSeenAt: identities.length > 0 ? now : null })
+      .values({ scan, resultsSeenAt: observed.length > 0 ? now : null })
       .onConflictDoUpdate({
         target: checkpoints.scan,
         set: { resultsSeenAt: sql`COALESCE(excluded.results_seen_at, ${checkpoints.resultsSeenAt})` },

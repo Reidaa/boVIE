@@ -210,6 +210,24 @@ describeWithPostgres("collector store", () => {
     expect(await db.$count(offers)).toBe(2);
   });
 
+  test("a page that fails after its offers are written records none of them", async () => {
+    const { db } = await createDatabase(upgrade);
+    // The checkpoint insert runs last; a scan key longer than its varchar(64) column makes it fail.
+    const page = { events: [sampleEvent("ABC")], observed: ["ABC"], scan: "s".repeat(65) };
+    await expect(publishPage(db, ignore, page)).rejects.toThrow();
+    expect(await db.$count(offers)).toBe(0);
+    expect(await db.$count(checkpoints)).toBe(0);
+  });
+
+  test("an event that its page did not list is a programmer error and publishes nothing", async () => {
+    const { db } = await createDatabase(upgrade);
+    const published: OfferEvent[] = [];
+    const page = { events: [sampleEvent("ABC"), sampleEvent("XYZ")], observed: ["ABC"], scan: "scan" };
+    await expect(publishPage(db, async (event) => void published.push(event), page)).rejects.toThrow(/did not list/);
+    expect(published).toEqual([]);
+    expect(await db.$count(checkpoints)).toBe(0);
+  });
+
   test("concurrent recording keeps one offer", async () => {
     const { db } = await createDatabase(upgrade);
     await Promise.all(
