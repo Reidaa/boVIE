@@ -4,10 +4,12 @@
  * Change a table here, then run `pnpm --filter @bovie/collector-store db:generate` to add a
  * migration to `./drizzle`. Never edit a migration that has run.
  */
-import type { OfferPayload } from "@bovie/offer-events";
+import { COUNTRY_CODES, type OfferPayload } from "@bovie/offer-events";
+import { sql } from "drizzle-orm";
 import {
   bigint,
   char,
+  check,
   index,
   integer,
   jsonb,
@@ -19,15 +21,31 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 
-/** Published offers. `last_seen_at` is the last time a search listed the offer. */
-export const offers = pgTable("offers", {
-  sourceOfferId: varchar("source_offer_id", { length: 255 }).primaryKey(),
-  observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
-  eventId: uuid("event_id").notNull().unique(),
-  payload: jsonb("payload").$type<OfferPayload>().notNull(),
-  contentHash: char("content_hash", { length: 64 }).notNull(),
-  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),
-});
+/** The countries that an offer may carry, as an SQL JSON array: "" (unknown) and COUNTRY_CODES. */
+const knownCountries = sql.raw(`'${JSON.stringify(["", ...COUNTRY_CODES])}'::jsonb`);
+
+/**
+ * Published offers. `last_seen_at` is the last time a search listed the offer. Each country
+ * of the payload, the primary one and one in each place of `locations`, must be in
+ * COUNTRY_CODES, or "".
+ */
+export const offers = pgTable(
+  "offers",
+  {
+    sourceOfferId: varchar("source_offer_id", { length: 255 }).primaryKey(),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+    eventId: uuid("event_id").notNull().unique(),
+    payload: jsonb("payload").$type<OfferPayload>().notNull(),
+    contentHash: char("content_hash", { length: 64 }).notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    check(
+      "offers_country_iso",
+      sql`(jsonb_build_array(${table.payload}->'offer'->'country') || jsonb_path_query_array(${table.payload}, '$.offer.locations[*].country')) <@ ${knownCountries} AND jsonb_array_length(jsonb_path_query_array(${table.payload}, '$.offer.locations[*].country')) = jsonb_array_length(COALESCE(${table.payload}->'offer'->'locations', '[]'::jsonb))`,
+    ),
+  ],
+);
 
 /** One row per scan: its last offset and the last time it returned results. */
 export const checkpoints = pgTable("checkpoints", {

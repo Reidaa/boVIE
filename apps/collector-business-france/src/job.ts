@@ -2,6 +2,7 @@
  * The Business France offer fields that the collector reads. `parseJob` validates an offer's
  * details response; the API's other fields are dropped, so their changes cannot fail a run.
  */
+import { cleanCity, countryCode, titleCase } from "@bovie/offer-events";
 import { z } from "zod";
 import { specializationSchema } from "./specialization.ts";
 
@@ -30,7 +31,12 @@ const jobSchema = z.object({
   cityName: optionalText,
   contactEmail: optionalText,
   contactName: optionalText.transform(sanitizeContactName),
-  countryName: text,
+  /**
+   * The offer's country as Business France sends it: usually an ISO 3166-1 alpha-2 code, but it
+   * can be null, or a code that ISO 3166-1 does not assign (withdrawn "AN", user-assigned "XK").
+   * `jobCountry` checks it.
+   */
+  countryId: optionalText.default(null),
   creationDate: text,
   id: z.int(),
   indemnite: z.number(),
@@ -48,6 +54,21 @@ export type Job = z.output<typeof jobSchema>;
 /** Validate an offer's details response. Throws a ZodError. */
 export function parseJob(data: unknown): Job {
   return jobSchema.parse(data);
+}
+
+/** The offer's ISO country code, or "" when Business France sends no known country. */
+export function jobCountry(job: Pick<Job, "countryId">): string {
+  return countryCode(job.countryId ?? "");
+}
+
+/**
+ * The offer's city, cleaned. Business France writes most cities in capitals, some with a region
+ * suffix of two or three letters ("DALLAS  -TX-", "TORONTO -ONT-"): the suffix is dropped and
+ * capitals become title case ("Dallas").
+ */
+export function jobCity(job: Pick<Job, "cityName" | "cityAffectation">): string {
+  const city = cleanCity((job.cityName || job.cityAffectation).replace(/\s+-[A-Z]{2,3}-?$/, ""));
+  return city === city.toUpperCase() ? titleCase(city) : city;
 }
 
 /** The offer's contact URL when it points outside Business France, else null. */

@@ -95,7 +95,7 @@ function businessFranceJob(identity: number): Job {
     id: identity,
     missionTitle: "Engineer",
     organizationName: "Example",
-    countryName: "Canada",
+    countryId: "CA",
     cityName: "Montreal",
     cityAffectation: "Montreal",
     missionStartDate: "2026-06-01",

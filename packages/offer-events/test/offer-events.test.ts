@@ -9,10 +9,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
+  contentHash,
+  countryName,
   createOfferEvent,
   type OfferEventInput,
   parseOfferEvent,
   serializeOfferEvent,
+  titleCase,
+  toPayload,
   truncate,
 } from "../src/index.ts";
 
@@ -103,13 +107,121 @@ test("URLs are stored in normal form", () => {
   );
 });
 
+function withLocations(locations: { country: string; city: string }[]) {
+  return event("ABC", { offer: { ...event().offer, locations } }).offer;
+}
+
+function withPlace(place: { country?: string; city?: string }) {
+  const { locations: _primary, ...offer } = event().offer;
+  return event("ABC", { offer: { ...offer, ...place } }).offer;
+}
+
+test.each([
+  ["FR", "FR"],
+  [" fr ", "FR"],
+  // Business France names, which messages sent before ISO codes still carry.
+  ["CANADA", "CA"],
+  ["ETATS-UNIS", "US"],
+  ["TCHEQUIE / REPUBLIQUE TCHEQUE", "CZ"],
+  ["États-Unis", "US"],
+  ["ISRAEL", "IL"],
+  // A code that Business France still uses after ISO withdrew it.
+  ["AN", "AN"],
+  // A code that ISO leaves to users, and Business France and Workday use for Kosovo.
+  ["XK", "XK"],
+  ["N/A", ""],
+  ["", ""],
+  ["Atlantis", ""],
+  // Two letters that no country has.
+  ["XX", ""],
+  ["zz", ""],
+])("country %j is stored as %j", (country, code) => {
+  expect(withPlace({ country }).country).toBe(code);
+});
+
+test.each([
+  ["Vélizy-Villacoublay", "Vélizy-Villacoublay"],
+  ["  Saint   Julian ", "Saint Julian"],
+  ["NYC", "NYC"],
+  ["N/A", ""],
+])("city %j is stored as %j", (city, cleaned) => {
+  expect(withPlace({ city }).city).toBe(cleaned);
+});
+
+test("country names are in French", () => {
+  expect(countryName("ES")).toBe("Espagne");
+  expect(countryName("US")).toBe("États-Unis");
+  expect(countryName("")).toBe("");
+  // ICU names the withdrawn code after Curaçao, one of its five islands.
+  expect(countryName("AN")).toBe("Antilles néerlandaises");
+});
+
+test.each(["XX", "N/A"])("an unknown code %j has no country name", (code) => {
+  expect(countryName(code)).toBe("");
+});
+
 test("truncation counts characters like the limits", () => {
   expect(truncate("abcdef", 4)).toBe("abcd");
   expect(truncate("abc", 4)).toBe("abc");
   expect(truncate("ab😀cd", 3)).toBe("ab😀");
 });
 
+test("an offer without locations has its primary location", () => {
+  expect(event().offer.locations).toEqual([{ country: "FR", city: "Paris" }]);
+});
+
+test("each location is stored with an ISO country", () => {
+  const offer = withLocations([
+    { country: "France", city: "Paris" },
+    { country: "ESPAGNE", city: " Madrid " },
+  ]);
+  expect(offer.locations).toEqual([
+    { country: "FR", city: "Paris" },
+    { country: "ES", city: "Madrid" },
+  ]);
+});
+
+test("the first location must be the primary one", () => {
+  expect(() => withLocations([{ country: "ES", city: "Madrid" }])).toThrow(/primary/);
+});
+
+test("only extra locations change the content hash", () => {
+  // Offers with one location keep the hash they had before locations existed.
+  const single = event().offer;
+  expect(contentHash(withLocations([{ country: "FR", city: "Paris" }]))).toBe(contentHash(single));
+  expect(contentHash(withLocations([...single.locations, { country: "ES", city: "Madrid" }]))).not.toBe(
+    contentHash(single),
+  );
+});
+
+test("several locations survive serialization", () => {
+  const original = event("ABC", {
+    offer: {
+      ...event().offer,
+      locations: [
+        { country: "FR", city: "Paris" },
+        { country: "ES", city: "Madrid" },
+      ],
+    },
+  });
+  expect(toPayload(event()).offer.locations).toBeUndefined();
+  expect(toPayload(original).offer.locations).toEqual(original.offer.locations);
+  expect(parseOfferEvent(serializeOfferEvent(original)).offer.locations).toEqual(original.offer.locations);
+});
+
 test("serialization round-trips", () => {
   const original = event();
   expect(parseOfferEvent(serializeOfferEvent(original))).toEqual(original);
+});
+
+test.each([
+  ["SAINT-DENIS", "Saint-Denis"],
+  ["L'AQUILA", "L'Aquila"],
+  ["ÉVRY-COURCOURONNES", "Évry-Courcouronnes"],
+  ["NEW YORK (NY)", "New York (Ny)"],
+  ["FRANKFURT (MAIN)", "Frankfurt (Main)"],
+  ["FRANCFORT/MAIN", "Francfort/Main"],
+  ["WASHINGTON D.C.", "Washington D.C."],
+])("titleCase(%j) is %j", (value, expected) => {
+  expect(titleCase(value)).toBe(expected);
 });

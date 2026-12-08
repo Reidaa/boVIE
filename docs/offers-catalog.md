@@ -15,7 +15,28 @@ user. It owns duplicate removal. The webapp calls it synchronously. Discord deli
 
 - `OfferEvent` v1 has `title`, `organization`, `country`, `city`, `url`, `observed_at` and free-text
   display `fields`. It has no structured contract type or posting date.
-- `country` is not uniform. Business France sends a country name (`CANADA`). Workday sends a code (`FR`).
+- `country` is an ISO 3166-1 alpha-2 code, or `""` when the source names no known country. A code
+  that no country has (`XX`) is unknown too; Business France's withdrawn `AN` (Antilles
+  néerlandaises) stays. The schema converts the Business France names (`CANADA`, `États-Unis`) of
+  older messages to codes. The collector and Discord databases store only known codes: a CHECK
+  constraint refuses a country outside `COUNTRY_CODES` and `""`, for `payload.offer.country` and
+  for each of `payload.offer.locations`, and a place of `locations` without a country. The `iso_country` migrations converted the rows stored
+  before with the same rules.
+- `city` is the city alone, or `""`. Collectors drop the region and country parts that sources add
+  (`DALLAS -TX-`, `US, CA, Santa Clara`) and the word `Remote`. Names in capitals become title case.
+  Names are not translated: Business France writes `Londres` and `Munich`, Workday boards write
+  `London` and `München`. Offers published before this rule keep the city as the source wrote it.
+- A Workday location is free text, so its country is a best guess. The country comes first or
+  last (`Israel, Yokneam`, `Salvador, Brazil`), and the collector reads the last part first.
+  `Georgia` and `CA` name a US state or a country: on a US job they are states, except a leading
+  code on a board that starts locations with the country (`US, CA, Santa Clara`). On a job in
+  another country, they are a country at the start and give `""` at the end. On a job without a
+  country code, they give `""` (see `apps/collector-workday/src/location.ts`). The collector logs
+  a warning for each offer with such an unknown country.
+- `country` and `city` are the primary location. `locations` lists every place of the offer, the
+  primary one first, each with an ISO country and a city. A Workday job can span several countries
+  (`France, Remote` and `Spain, Remote`); Business France offers have one place. A message without
+  `locations` has its primary location alone. The country filter should match any location.
 - Collectors publish only `discovered`. The contract already allows `updated` and `closed`.
 - Collectors store `last_seen_at` per offer, so they can detect an offer that left the source.
 
@@ -49,7 +70,7 @@ URL per job and shows several "Apply on" sites for one listing. The catalog does
 time:
 
 1. The catalog stores one row per `(source, source_offer_id)`. It never deletes a source row.
-2. On write, it computes `group_key = sha256(normalize(organization), normalize(title), country_iso, normalize(city))`.
+2. On write, it computes `group_key = sha256(normalize(organization), normalize(title), country, normalize(city))`.
    `normalize` folds case, accents and spaces.
 3. A group holds at most one offer per source. When several offers from one source share a key, the
    earliest by `first_seen_at` (then by `source_offer_id`) keeps it. Each other offer gets
@@ -87,14 +108,12 @@ Each layer works end to end before the next starts.
 
 ## Data model
 
-`offers`: `source`, `source_offer_id` (primary key), `title`, `organization`, `country_iso`,
-`country_raw`, `city`, `url`, `fields` (JSON), `group_key` (indexed), `first_seen_at`,
+`offers`: `source`, `source_offer_id` (primary key), `title`, `organization`, `country`,
+`city`, `url`, `fields` (JSON), `group_key` (indexed), `first_seen_at`,
 `observed_at`, `closed_at`, `search_text` (full-text index).
 
-`country_iso` is an ISO 3166 code. Workday already sends one. Business France sends a French name in
-capitals (`ESPAGNE`, `ETATS-UNIS`), and `pycountry` resolves only 80 of its 237 names. The catalog
-maps these names with the Business France country table (`countryId` in `country-data.ts`), moved to a
-shared package. An unknown value keeps `country_raw`, gets no code and logs a warning.
+`country` is the event's ISO 3166 code. `@bovie/offer-events` already converts every source's
+country, so the catalog stores it as is. `countryName` gives its French name for display.
 
 ## Sources
 

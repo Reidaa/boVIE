@@ -15,6 +15,13 @@
       "when": 1796396767486,
       "tag": "0001_delivered_at",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796670989956,
+      "tag": "0002_iso_country",
+      "breakpoints": true
     }
   ]
 }

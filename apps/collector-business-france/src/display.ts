@@ -1,6 +1,6 @@
 /** The Business France display fields of a discovery event, which Discord shows as embed fields. */
-import { type DisplayField, truncate } from "@bovie/offer-events";
-import { externalApplicationUrl, type Job } from "./job.ts";
+import { countryName, type DisplayField, truncate } from "@bovie/offer-events";
+import { externalApplicationUrl, type Job, jobCity, jobCountry } from "./job.ts";
 
 /** "DD/MM/YYYY" for an ISO 8601 date or date-time, in the time zone the value states. */
 function formatDate(value: string): string {
@@ -26,8 +26,8 @@ export function displayFields(job: Job): DisplayField[] {
     { name: ":satellite_orbital: Posté le", value: posted },
     { name: ":calendar: Durée", value: `${job.missionDuration} mois` },
     { name: ":gear: Secteur", value: job.activitySectorN1 || "N/A" },
-    { name: ":world_map: Pays", value: job.countryName },
-    { name: ":cityscape: Ville", value: job.cityName || "N/A" },
+    { name: ":world_map: Pays", value: countryName(jobCountry(job)) || "N/A" },
+    { name: ":cityscape: Ville", value: jobCity(job) || "N/A" },
     { name: ":money_with_wings: Salaire", value: `${job.indemnite}e` },
     { name: ":person_running: Début", value: formatDate(job.missionStartDate) },
     { name: ":checkered_flag: Fin", value: formatDate(job.missionEndDate) },

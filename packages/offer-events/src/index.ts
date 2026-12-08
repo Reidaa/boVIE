@@ -8,6 +8,7 @@
 import { createHash } from "node:crypto";
 import { v5 as uuidv5 } from "uuid";
 import { z } from "zod";
+import { ISO_COUNTRY_CODES, LEGACY_COUNTRY_NAMES } from "./country-data.ts";
 
 export const EVENT_TYPES = ["discovered", "updated", "closed"] as const;
 export const SOURCES = ["business_france", "workday"] as const;
@@ -55,39 +56,146 @@ const awareDate = z.union([
   z.iso.datetime({ offset: true, local: false }).transform((value) => new Date(value)),
 ]);
 
+/** Upper case without accents or punctuation, so "États-Unis" and "ETATS-UNIS" compare equal. */
+function foldName(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toUpperCase()
+    .replace(/[^A-Z]+/g, " ")
+    .trim();
+}
+
+const CODES_BY_NAME = new Map(Object.entries(LEGACY_COUNTRY_NAMES).map(([name, code]) => [foldName(name), code]));
+
+/**
+ * Every code that an offer may carry, sorted: the ISO codes, and two codes that ISO does not
+ * assign but sources use: AN (Netherlands Antilles, withdrawn) and XK (Kosovo, user-assigned).
+ * The stores' CHECK constraints accept these codes and "".
+ */
+export const COUNTRY_CODES: ReadonlySet<string> = new Set([...ISO_COUNTRY_CODES, "AN", "XK"].sort());
+
+/**
+ * The country code of `value`, or "" when it names no known country. `value` is a code in any
+ * case, or a name in LEGACY_COUNTRY_NAMES: messages sent before collectors sent codes still
+ * carry those names. A known code is in COUNTRY_CODES, so "XX" is unknown.
+ * The schema applies it to every country; collectors use it to check a code from a source.
+ */
+export function countryCode(value: string): string {
+  const trimmed = value.trim();
+  if (/^[A-Za-z]{2}$/.test(trimmed)) {
+    const code = trimmed.toUpperCase();
+    return COUNTRY_CODES.has(code) ? code : "";
+  }
+  return CODES_BY_NAME.get(foldName(trimmed)) ?? "";
+}
+
+const FRENCH_COUNTRY_NAMES = new Intl.DisplayNames(["fr"], { type: "region" });
+
+/** Names that ICU gets wrong: it names AN, withdrawn in 2010, after Curaçao, one of its islands. */
+const FRENCH_NAME_OVERRIDES: Record<string, string> = { AN: "Antilles néerlandaises" };
+
+/** The French name of the country with code `code`, for display; "" for an unknown country. */
+export function countryName(code: string): string {
+  if (!COUNTRY_CODES.has(code)) {
+    return "";
+  }
+  return FRENCH_NAME_OVERRIDES[code] ?? FRENCH_COUNTRY_NAMES.of(code) ?? code;
+}
+
+/**
+ * `value` with its spaces collapsed. "N/A" becomes "", the value for an unknown city. The schema
+ * applies it to `city`; collectors also use it for the city in their display fields.
+ */
+export function cleanCity(value: string): string {
+  const city = value.replace(/\s+/g, " ").trim();
+  return city === "N/A" ? "" : city;
+}
+
+/**
+ * `value` in lower case with a capital at the start of each word, a word starting after a space,
+ * an apostrophe, "-", "(", "/" or ".": "SAINT-DENIS" gives "Saint-Denis", "WASHINGTON D.C." gives
+ * "Washington D.C.".
+ */
+export function titleCase(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/(^|[\s'’(/.-])(\p{L})/gu, (_, separator, letter) => separator + letter.toUpperCase());
+}
+
 const displayField = z.object({
   name: text(1, 256),
   value: text(1, 1024),
   inline: z.boolean().default(true),
 });
 
-const offerDetails = z.object({
-  title: text(1, 256),
-  organization: z.string(),
-  country: z.string(),
-  city: z.string(),
-  url: httpUrl,
-  fields: z.array(displayField).max(25).default([]),
+/** One place of an offer: an ISO 3166-1 alpha-2 country, or "" when unknown, and a city or "". */
+const location = z.object({
+  country: z.string().transform(countryCode),
+  city: z.string().transform(cleanCity),
 });
+
+const offerDetails = z
+  .object({
+    title: text(1, 256),
+    organization: z.string(),
+    /** The primary location's country: an ISO 3166-1 alpha-2 code, or "" when unknown. */
+    country: z.string().transform(countryCode),
+    /** The primary location's city, or "" when the source gives none. */
+    city: z.string().transform(cleanCity),
+    url: httpUrl,
+    fields: z.array(displayField).max(25).default([]),
+    /**
+     * Every place of the offer, the primary one first. Messages without it, such as those sent
+     * before offers had several places, get the primary location alone.
+     */
+    locations: z.array(location).optional(),
+  })
+  .transform(({ locations, ...offer }) => ({
+    ...offer,
+    locations: locations?.length ? locations : [{ country: offer.country, city: offer.city }],
+  }))
+  .refine((offer) => offer.locations[0]?.country === offer.country && offer.locations[0]?.city === offer.city, {
+    message: "The first location must be the primary country and city",
+  });
 
 export type DisplayField = z.output<typeof displayField>;
 export type OfferDetails = z.output<typeof offerDetails>;
+export type Location = z.output<typeof location>;
 
-/** The offer content as compact JSON, in a fixed field order, so its hash is stable. */
-function offerJson(offer: OfferDetails): string {
-  return JSON.stringify({
+/**
+ * Every place in `locations` as "city, country" with the French country name, joined by " · ";
+ * "" when no place is known. The "Lieu" field of Workday and of Discord cards without fields.
+ */
+export function placesText(locations: readonly Location[]): string {
+  return locations
+    .map((place) => [place.city, countryName(place.country)].filter(Boolean).join(", "))
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/**
+ * The offer content as a plain object in a fixed field order, so its JSON and hash are stable.
+ * `locations` appears only when the offer has extra places: an offer with one place keeps the
+ * JSON, and so the hash and the `updated` event IDs, that it had before offers had several places.
+ */
+function offerPayload(offer: OfferDetails) {
+  return {
     title: offer.title,
     organization: offer.organization,
     country: offer.country,
     city: offer.city,
     url: offer.url,
     fields: offer.fields.map(({ name, value, inline }) => ({ name, value, inline })),
-  });
+    ...(offer.locations.length > 1 && { locations: offer.locations.map(({ country, city }) => ({ country, city })) }),
+  };
 }
 
 /** SHA-256 of the offer content. Update events and the collectors' offers table use it. */
 export function contentHash(offer: OfferDetails): string {
-  return createHash("sha256").update(offerJson(offer)).digest("hex");
+  return createHash("sha256")
+    .update(JSON.stringify(offerPayload(offer)))
+    .digest("hex");
 }
 
 /** Republishing the same change yields the same ID, so consumers can drop it. */
@@ -144,7 +252,7 @@ export function toPayload(event: OfferEvent) {
     type: event.type,
     source: event.source,
     source_offer_id: event.source_offer_id,
-    offer: JSON.parse(offerJson(event.offer)) as OfferDetails,
+    offer: offerPayload(event.offer),
     event_id: event.event_id,
     observed_at: event.observed_at.toISOString(),
   };

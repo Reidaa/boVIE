@@ -44,8 +44,11 @@ function databaseUrl(name: string) {
   );
 }
 
-/** A Dockerfile build from the repository root that rebuilds only when its inputs change. */
-function dockerBuild(dockerfilePath: string, watchPatterns: string[]) {
+/**
+ * A Dockerfile build from the repository root. With `watchPatterns`, Railway skips a commit that
+ * changes none of the matching files. With `null`, Railway deploys every commit.
+ */
+function dockerBuild(dockerfilePath: string, watchPatterns: string[] | null) {
   return { buildEnvironment: "V3", builder: "DOCKERFILE", dockerfilePath, watchPatterns } as const;
 }
 
@@ -73,9 +76,11 @@ function appService(
 export default defineRailway((ctx) => {
   const source = repo(ctx.isEnvironment("production"));
   const jetStream = volume("nats-jetstream", { region: REGION, sizeMB: 2048 });
+  // No watch patterns: a new PR environment starts empty, and the apps cannot run without the
+  // broker. With watch patterns, Railway skips NATS in a PR that does not change its files.
   const nats = service("nats", {
     source,
-    build: dockerBuild("deploy/railway/nats/Dockerfile", ["deploy/railway/nats/**", "deploy/nats.conf"]),
+    build: dockerBuild("deploy/railway/nats/Dockerfile", null),
     replicas: { [REGION]: 1 },
     deploy: { requiredMountPath: "/data", restartPolicyMaxRetries: 100 },
     volumeMounts: { "/data": jetStream },

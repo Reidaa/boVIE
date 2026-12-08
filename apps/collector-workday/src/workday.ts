@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { logger } from "@bovie/cli-common";
 import { recordPage, requireRecentResults, SourceSilent, seen } from "@bovie/collector-store";
-import { createOfferEvent, type DisplayField, type OfferEvent, truncate } from "@bovie/offer-events";
+import { createOfferEvent, type DisplayField, type OfferEvent, placesText, truncate } from "@bovie/offer-events";
 import type { Database } from "@bovie/postgres-common";
 import { ZodError, z } from "zod";
 import {
@@ -21,6 +21,7 @@ import {
   postingSchema,
   searchResponseSchema,
 } from "./api.ts";
+import { ambiguousLocations, jobLocations, primaryCountry } from "./location.ts";
 
 // Workday rejects a larger page with 400.
 export const PAGE_SIZE = 20;
@@ -93,14 +94,35 @@ export function loadBoards(text: string): Board[] {
   return boards;
 }
 
-/** The discovery event of the job at `externalPath` on `board`. */
+/**
+ * The discovery event of the job at `externalPath` on `board`. A code that names no country
+ * ("N/A", "XX") falls back to a country named in `job.location`, or logs a warning and becomes "".
+ * An additional location that may name a US state or a country logs a warning too.
+ */
 export function normalize(board: Board, externalPath: string, job: JobDetail): OfferEvent {
+  const country = primaryCountry(job);
+  if (!country) {
+    logger.warn(
+      "Workday offer %s/%s has an unknown country %j (location %j); sending it without one",
+      board.name,
+      job.jobPostingId,
+      job.jobRequisitionLocation?.country?.alpha2Code ?? null,
+      job.location,
+    );
+  }
+  const ambiguous = ambiguousLocations(job, country);
+  if (ambiguous.length) {
+    logger.warn(
+      "Workday offer %s/%s has additional locations with an unknown country %j; sending them without one",
+      board.name,
+      job.jobPostingId,
+      ambiguous,
+    );
+  }
+  const locations = jobLocations(job, country);
   const fields: Pick<DisplayField, "name" | "value">[] = [
     { name: "Entreprise", value: truncate(board.company, 1024) },
-    {
-      name: "Lieu",
-      value: truncate([job.location, ...job.additionalLocations].filter(Boolean).join(", "), 1024) || "N/A",
-    },
+    { name: "Lieu", value: truncate(placesText(locations), 1024) || "N/A" },
   ];
   for (const [name, value] of [
     ["Publié le", job.startDate],
@@ -119,10 +141,11 @@ export function normalize(board: Board, externalPath: string, job: JobDetail): O
     offer: {
       title: truncate(job.title.trim(), 256),
       organization: board.company,
-      country: job.jobRequisitionLocation?.country?.alpha2Code || "N/A",
-      city: job.location || "N/A",
+      country,
+      city: locations[0]?.city ?? "",
       url: `${board.origin}/${board.site}${externalPath}`,
       fields,
+      locations,
     },
   });
 }
