@@ -120,37 +120,20 @@ export class BusinessFranceApi {
     return response;
   }
 
-  /** The offer, or null when it was removed after the search listed it. */
+  /** The offer, or null when it was removed after the search listed it. Throws HttpError. */
   async getFromId(offerId: number): Promise<Job | null> {
-    let response: Response;
-    try {
-      response = await this.request("GET", `/details/${offerId}`);
-      if (response.status === 404 || response.status === 410) {
-        logger.warn("Business France offer %s is gone; skipping it", offerId);
-        return null;
-      }
-      raiseForStatus(response);
-    } catch (error) {
-      if (error instanceof HttpError) {
-        logger.error({ err: error }, "Failed to fetch Business France offer %s", offerId);
-      }
-      throw error;
+    const response = await this.request("GET", `/details/${offerId}`);
+    if (response.status === 404 || response.status === 410) {
+      logger.warn("Business France offer %s is gone; skipping it", offerId);
+      return null;
     }
-    return parseJob(await response.json());
+    return parseJob(await raiseForStatus(response).json());
   }
 
-  /** The IDs of one page of search results. */
+  /** The IDs of one page of search results. Throws HttpError. */
   async searchIds(params: SearchParameters): Promise<number[]> {
     logger.debug("Searching offers with parameters: %j", params);
-    let response: Response;
-    try {
-      response = raiseForStatus(await this.request("POST", "/search", { json: params }));
-    } catch (error) {
-      if (error instanceof HttpError) {
-        logger.error({ err: error }, "Failed to search Business France offers");
-      }
-      throw error;
-    }
+    const response = raiseForStatus(await this.request("POST", "/search", { json: params }));
     return searchResponse.parse(await response.json()).result.map((result) => result.id);
   }
 }
