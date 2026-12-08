@@ -119,9 +119,9 @@ test("filter IDs are unique and sorted", async () => {
     "-g",
     "amerique du nord",
     "-s",
-    "business",
-    "-s",
     "information systems",
+    "-s",
+    "business",
     "-s",
     "BUSINESS",
   ]);
