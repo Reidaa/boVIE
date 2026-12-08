@@ -55,7 +55,7 @@ describeWithPostgres("collector store", () => {
     );
     expect(rows.map((row) => row.country)).toEqual(Object.values(LEGACY_COUNTRIES));
     const parsed = Object.keys(LEGACY_COUNTRIES).map(
-      (country) => parseOfferEvent(JSON.stringify(legacyPayload("ABC", country))).offer.country,
+      (country) => parseOfferEvent(JSON.stringify(legacyPayload("ABC", country))).offer.locations[0].country,
     );
     expect(parsed).toEqual(Object.values(LEGACY_COUNTRIES));
   });

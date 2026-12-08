@@ -115,14 +115,14 @@ describeWithPostgres("collection", () => {
 test("business france preserves display fields", () => {
   const event = normalize(job(1));
   expect(event.source_offer_id).toBe("1");
-  expect(event.offer.country).toBe("CA");
+  expect(event.offer.locations[0].country).toBe("CA");
   expect(event.offer.fields).toHaveLength(14);
 });
 
 test("business france sends the country code and the city without its region", () => {
   const event = normalize({ ...job(1), countryId: "US", cityName: "DALLAS          -TX-" });
-  expect(event.offer.country).toBe("US");
-  expect(event.offer.city).toBe("Dallas");
+  expect(event.offer.locations[0].country).toBe("US");
+  expect(event.offer.locations[0].city).toBe("Dallas");
   const fields = Object.fromEntries(event.offer.fields.map((field) => [field.name, field.value]));
   expect(fields[":world_map: Pays"]).toBe("États-Unis");
   expect(fields[":cityscape: Ville"]).toBe("Dallas");
@@ -139,7 +139,7 @@ test.each([
   ["SAINT-JEAN-D’ANGELY", "Saint-Jean-D’Angely"],
   ["Sulz am neckar", "Sulz am neckar"],
 ])("business france city %j is sent as %j", (cityName, city) => {
-  expect(normalize({ ...job(1), cityName }).offer.city).toBe(city);
+  expect(normalize({ ...job(1), cityName }).offer.locations[0].city).toBe(city);
 });
 
 test.each([
@@ -148,7 +148,7 @@ test.each([
 ])("business france accepts any valid ISO country code (%j -> %j)", (countryId, expected) => {
   const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
   try {
-    expect(normalize({ ...job(1), countryId }).offer.country).toBe(expected);
+    expect(normalize({ ...job(1), countryId }).offer.locations[0].country).toBe(expected);
     expect(warn).not.toHaveBeenCalled();
   } finally {
     warn.mockRestore();
@@ -158,7 +158,7 @@ test.each([
 test.each([null, "", "XX"])("business france warns about the unknown country %j and sends none", (countryId) => {
   const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
   try {
-    expect(normalize({ ...job(1), countryId }).offer.country).toBe("");
+    expect(normalize({ ...job(1), countryId }).offer.locations[0].country).toBe("");
     expect(warn).toHaveBeenCalledOnce();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("unknown country"), 1, countryId);
   } finally {

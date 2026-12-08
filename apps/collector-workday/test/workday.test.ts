@@ -49,8 +49,8 @@ test("detail normalization", () => {
   expect(event.source_offer_id).toBe("example/Careers/Data-Engineer_R1");
   expect(event.offer.title).toBe("Data Engineer");
   expect(event.offer.organization).toBe("Example");
-  expect(event.offer.country).toBe("FR");
-  expect(event.offer.city).toBe("Paris");
+  expect(event.offer.locations[0].country).toBe("FR");
+  expect(event.offer.locations[0].city).toBe("Paris");
   expect(event.offer.url).toBe("https://example.wd3.myworkdayjobs.com/Careers/job/Paris/Data-Engineer_R1");
   expect(Object.fromEntries(event.offer.fields.map((field) => [field.name, field.value]))).toEqual({
     Entreprise: "Example",
@@ -67,7 +67,7 @@ test("detail normalization without optional fields", () => {
   try {
     const job = jobDetailSchema.parse({ title: "Engineer", jobPostingId: "Engineer_R2", posted: true });
     const event = normalize(board(), "/job/x/Engineer_R2", job);
-    expect([event.offer.country, event.offer.city]).toEqual(["", ""]);
+    expect([event.offer.locations[0].country, event.offer.locations[0].city]).toEqual(["", ""]);
     expect(event.offer.fields.map((field) => field.name)).toEqual(["Entreprise", "Lieu"]);
     expect(warn).toHaveBeenCalledOnce();
     expect(warn).toHaveBeenCalledWith(
@@ -90,7 +90,7 @@ test.each(["N/A", "XX"])("a job with country code %j warns and has an unknown co
       jobRequisitionLocation: { country: { alpha2Code: code } },
     });
     const offer = normalize(board(), "/job/x/Engineer_R5", job).offer;
-    expect(offer.country).toBe("");
+    expect(offer.locations[0].country).toBe("");
     expect(warn).toHaveBeenCalledOnce();
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("unknown country"),
@@ -138,8 +138,8 @@ test("a job without a valid alpha2Code falls back to the country named in its pr
       jobRequisitionLocation: { country: { alpha2Code: "N/A" } },
     });
     const offer = normalize(board(), "/job/x/Engineer_R8", job).offer;
-    expect(offer.country).toBe("FR");
-    expect(offer.city).toBe("");
+    expect(offer.locations[0].country).toBe("FR");
+    expect(offer.locations[0].city).toBe("");
     expect(offer.locations).toEqual([
       { country: "FR", city: "" },
       { country: "ES", city: "" },
@@ -174,7 +174,7 @@ test.each([
     location,
     jobRequisitionLocation: { country: { alpha2Code: country } },
   });
-  expect(normalize(board(), "/job/x/Engineer_R3", job).offer.city).toBe(city);
+  expect(normalize(board(), "/job/x/Engineer_R3", job).offer.locations[0].city).toBe(city);
 });
 
 test.each([
@@ -314,7 +314,7 @@ test.each([
     location,
     jobRequisitionLocation: { country: { alpha2Code: "US" } },
   });
-  expect(normalize(board(), "/job/x/Engineer_R7", job).offer.city).toBe(city);
+  expect(normalize(board(), "/job/x/Engineer_R7", job).offer.locations[0].city).toBe(city);
 });
 
 test.each([
@@ -357,7 +357,7 @@ test.each([
       location,
       jobRequisitionLocation: { country: { alpha2Code: "N/A" } },
     });
-    expect(normalize(board(), "/job/x/Engineer_R10", job).offer.country).toBe(country);
+    expect(normalize(board(), "/job/x/Engineer_R10", job).offer.locations[0].country).toBe(country);
     expect(warn).toHaveBeenCalledTimes(country ? 0 : 1);
   } finally {
     warn.mockRestore();

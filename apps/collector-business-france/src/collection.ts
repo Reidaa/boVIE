@@ -83,7 +83,8 @@ export async function collect(
     offset += ids.length;
     await publishPage(db, publish, { events, observed: ids.map(String), scan });
     for (const event of events) {
-      logger.info("New offer: %s in %s at %s", event.offer.title, event.offer.country, event.offer.organization);
+      const [primary] = event.offer.locations;
+      logger.info("New offer: %s in %s at %s", event.offer.title, primary.country, event.offer.organization);
     }
     if (ids.length < size) {
       break;

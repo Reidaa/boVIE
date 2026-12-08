@@ -1,4 +1,4 @@
-import type { Source } from "@bovie/offer-events";
+import { type Source, toPayload } from "@bovie/offer-events";
 import { sampleEvent } from "@bovie/test-support";
 import { expect, test } from "vitest";
 import { discordPayload } from "../src/delivery.ts";
@@ -12,7 +12,7 @@ test.each<[Source, string]>([
 });
 
 test("a card with its footer fits Discord's text limit", () => {
-  const { offer } = sampleEvent();
+  const offer = toPayload(sampleEvent()).offer;
   const event = sampleEvent("ABC", {
     offer: { ...offer, fields: Array.from({ length: 10 }, () => ({ name: "Notes", value: "x".repeat(1024) })) },
   });
@@ -27,14 +27,14 @@ test.each([
   ["", "Paris", "Paris"],
   ["", "", "N/A"],
 ])("a card without fields shows the place with the French country name (%s, %s)", (country, city, place) => {
-  const { offer } = sampleEvent();
+  const offer = toPayload(sampleEvent()).offer;
   const event = sampleEvent("ABC", { offer: { ...offer, country, city, fields: [], locations: [] } });
   const fields = discordPayload(event).embeds[0]?.fields;
   expect(fields?.find((field) => field.name === "Lieu")?.value).toBe(place);
 });
 
 test("a card without fields shows every place of the offer", () => {
-  const { offer } = sampleEvent();
+  const offer = toPayload(sampleEvent()).offer;
   const locations = [
     { country: "FR", city: "Paris" },
     { country: "ES", city: "Madrid" },
