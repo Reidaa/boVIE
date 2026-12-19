@@ -1,6 +1,6 @@
 # Build from the repository root: docker build -f apps/collector-business-france/Dockerfile .
 # The build stage installs this app's dependencies and bundles each command into one file.
-FROM node:26.12.1-trixie-slim AS build
+FROM node:26.15.0-trixie-slim AS build
 COPY --from=oven/bun:1.4.5-slim /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
