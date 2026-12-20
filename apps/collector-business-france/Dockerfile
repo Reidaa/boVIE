@@ -1,7 +1,7 @@
 # Build from the repository root: docker build -f apps/collector-business-france/Dockerfile .
 # The build stage installs this app's dependencies and bundles each command into one file.
-FROM node:26.12.1-trixie-slim AS build
-COPY --from=oven/bun:1.4.5-slim /usr/local/bin/bun /usr/local/bin/bun
+FROM node:26.15.1-trixie-slim AS build
+COPY --from=oven/bun:1.5.0-slim /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN npm install --global "pnpm@$(node -p 'require("./package.json").packageManager.split("@")[1]')"
@@ -11,7 +11,7 @@ RUN pnpm install --frozen-lockfile --prod --filter @bovie/collector-business-fra
 RUN pnpm --filter @bovie/collector-business-france run build
 
 # The final image holds the bun runtime and the bundles: collector-business-france and collector-store-migrate.
-FROM oven/bun:1.4.5-slim
+FROM oven/bun:1.5.0-slim
 COPY --from=build /app/apps/collector-business-france/dist/*.mjs /app/
 # collector-store-migrate reads its migrations from the drizzle folder beside it.
 COPY --from=build /app/apps/collector-business-france/dist/drizzle /app/drizzle
