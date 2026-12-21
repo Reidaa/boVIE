@@ -1,6 +1,6 @@
 # Tool versions for local development and CI. Run `mise install` to get them.
 [tools]
 node = "26"
-bun = "1.4.5"
+bun = "1.5.0"
 just = "1.59.0"
 pnpm = "12.25.1"
