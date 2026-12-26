@@ -15,6 +15,6 @@
   "dependencies": {
     "@bovie/cli-common": "workspace:*",
     "drizzle-orm": "0.45.4",
-    "postgres": "4.2.0"
+    "postgres": "4.3.0"
   }
 }
